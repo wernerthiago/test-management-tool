@@ -33,6 +33,8 @@ A modern, full-stack test management platform built with React, TypeScript, Node
 - Bulk status updates for selected executions
 - Execution history and audit logs
 - **PDF export** of test run results with professional formatting
+- **HTML report** of a test run: a single self-contained page (summary, every test with its status, duration, error message and comment) to download or to **share through a public link** that opens without signing in
+- Error messages and durations sent by automation are shown per execution
 - Edit test runs (name, description, test case selection)
 
 **Analytics & Reporting**
@@ -197,8 +199,9 @@ For detailed local setup instructions, see **[LOCAL_SETUP.md](LOCAL_SETUP.md)**.
 6. Click on the test run (e.g., **TR-1 Regression**) to open detail page
 7. Update execution status for each test case:
    - Click the status dropdown in the Actions column
-   - Select: Passed, Failed, Blocked, or Not Run
-8. **Export results** by clicking the **Export PDF** button
+   - Select: Passed, Failed, Blocked, Skipped, or Not Run
+8. **Export results** with **Export** > **PDF** or **HTML report**
+9. **Share the report** with people who have no account: click **Share**, choose an expiry (or none) and **Create public link**. Anyone with the link sees the run's current results, including error messages and comments, without signing in. **Create new link** replaces it (the old URL stops working) and **Disable link** turns it off. Deleting the run or project also removes its link. Operators can turn public links off with `PUBLIC_SHARE_LINKS=false`.
 
 ### Using Analytics
 
@@ -329,6 +332,8 @@ The application uses the following main tables:
 - **customFieldValues**: Custom field values for test cases
 - **testRuns**: Test execution runs with TR-# identifiers
 - **testExecutions**: Individual test executions within runs
+- **apiTokens**: Per-project tokens for the Playwright reporter (hashed)
+- **reportShares**: Public links to test run reports (one per run)
 
 ## 🏗 Development
 
@@ -393,6 +398,7 @@ Full operator guide (configuration, scaling, health checks, upgrades, backups, r
 - Default `admin`/`admin` account must change its password at first login
 - Login rate limiting (10 failed attempts per IP per 15 minutes, per app instance)
 - SQL injection prevention (Drizzle ORM)
+- Public report links use 256-bit random tokens; the page has no scripts, a strict Content Security Policy, `noindex` and `no-store`, and can be turned off server-wide with `PUBLIC_SHARE_LINKS=false`
 - Input validation with Zod
 
 ## 📊 API Documentation
@@ -405,7 +411,8 @@ The application uses tRPC for type-safe API communication. Main routers:
 - **admin**: User management (admins only)
 - **projects**: Project CRUD operations
 - **testCases**: Test case management
-- **testRuns**: Test run management and execution
+- **testRuns**: Test run management and execution, HTML report export
+- **reportShares**: Public report links of test runs (get, create/replace, revoke)
 - **folders**: Folder organization
 - **customFields**: Custom field configuration
 - **testSteps**: Test step management
@@ -413,6 +420,8 @@ The application uses tRPC for type-safe API communication. Main routers:
 - **analytics**: Analytics data endpoints
 
 Login itself is a REST endpoint: `POST /api/auth/login`.
+
+Public report links are served at `GET /share/runs/<token>`: a server-rendered HTML page, no login, `404` for unknown, disabled or expired links.
 
 ### Playwright Reporter Endpoint
 
@@ -479,6 +488,7 @@ For issues, questions, or contributions:
 - ✅ Playwright reporter integration with TC-# detection
 - ✅ Analytics page with customizable widgets
 - ✅ PDF export for test runs
+- ✅ HTML run reports with public share links
 - ✅ Folder organization
 - ✅ Dashboard with statistics
 - ✅ Password login with admin panel and Admin/User roles
