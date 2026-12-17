@@ -170,11 +170,13 @@ export default function ProjectSelection() {
             {projects.map((project) => (
               <Card 
                 key={project.id} 
+                data-testid="project-card"
                 className="hover:shadow-xl transition-all cursor-pointer group relative"
                 onClick={() => handleSelectProject(project.id)}
               >
                 <CardHeader>
-                  <div className="flex items-start justify-between">
+                  {/* min-w-0: CardHeader is a grid; without it a long name widens the card and pushes the delete button onto the next card */}
+                  <div className="flex items-start justify-between min-w-0">
                     <div className="flex items-center gap-3 flex-1 min-w-0">
                       <div className="h-12 w-12 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
                         <FolderIcon className="h-6 w-6 text-primary" />
@@ -187,6 +189,7 @@ export default function ProjectSelection() {
                       variant="ghost"
                       size="icon"
                       className="opacity-0 group-hover:opacity-100 transition-opacity"
+                      data-testid="delete-project"
                       onClick={(e) => handleDelete(project.id, project.name, e)}
                       disabled={deleteMutation.isPending}
                     >

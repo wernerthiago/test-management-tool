@@ -348,12 +348,67 @@ export async function getTestCasesWithType(projectId: string) {
 export async function deleteProjectData(projectId: string) {
   const conn = await connect();
   await conn.query('DELETE e FROM testExecutions e JOIN testRuns r ON e.testRunId = r.id WHERE r.projectId = ?', [projectId]);
-  await conn.query('DELETE v FROM testCaseCustomFieldValues v JOIN testCases c ON v.testCaseId = c.id WHERE c.projectId = ?', [projectId]);
+  for (const table of ['testExecutions', 'testSteps', 'gherkinScenarios', 'testCaseCustomFieldValues', 'testCaseAuditLog']) {
+    await conn.query(`DELETE x FROM ${table} x JOIN testCases c ON x.testCaseId = c.id WHERE c.projectId = ?`, [projectId]);
+  }
   for (const table of ['testRuns', 'testCases', 'customFields', 'folders', 'apiTokens', 'reportShares']) {
     await conn.query(`DELETE FROM ${table} WHERE projectId = ?`, [projectId]);
   }
   await conn.query('DELETE FROM projects WHERE id = ?', [projectId]);
   await conn.end();
+}
+
+/**
+ * Fills a project with one row in every table that belongs to it: a folder, a custom field, a reporter token,
+ * a test case (in no folder) with a step, a Gherkin scenario, a value for the custom field and an audit log entry,
+ * and a test run with an execution of that test case and a public report link.
+ */
+export async function seedProjectContent(projectId: string, userId: string) {
+  const ids = { folderId: nanoid(), customFieldId: nanoid(), testCaseId: nanoid(), testRunId: nanoid() };
+  const testCaseTitle = `Seeded case ${ids.testCaseId}`;
+  const testRunName = `Seeded run ${ids.testRunId}`;
+  const conn = await connect();
+  await conn.query('INSERT INTO folders (id, projectId, name) VALUES (?, ?, ?)', [ids.folderId, projectId, 'Seeded folder']);
+  await conn.query('INSERT INTO customFields (id, projectId, name, fieldType) VALUES (?, ?, ?, ?)', [ids.customFieldId, projectId, 'Seeded field', 'text']);
+  await conn.query('INSERT INTO testCases (id, projectId, testCaseNumber, title, createdBy) VALUES (?, ?, 1, ?, ?)', [ids.testCaseId, projectId, testCaseTitle, userId]);
+  await conn.query('INSERT INTO testSteps (id, testCaseId, stepNumber, action) VALUES (?, ?, 1, ?)', [nanoid(), ids.testCaseId, 'Do something']);
+  await conn.query('INSERT INTO gherkinScenarios (id, testCaseId, scenario) VALUES (?, ?, ?)', [nanoid(), ids.testCaseId, 'Seeded scenario']);
+  await conn.query('INSERT INTO testCaseCustomFieldValues (id, testCaseId, customFieldId, value) VALUES (?, ?, ?, ?)', [nanoid(), ids.testCaseId, ids.customFieldId, 'value']);
+  await conn.query('INSERT INTO testCaseAuditLog (id, testCaseId, userId, action) VALUES (?, ?, ?, ?)', [nanoid(), ids.testCaseId, userId, 'updated']);
+  await conn.query('INSERT INTO testRuns (id, projectId, runNumber, name, createdBy) VALUES (?, ?, 1, ?, ?)', [ids.testRunId, projectId, testRunName, userId]);
+  await conn.query('INSERT INTO testExecutions (id, testRunId, testCaseId) VALUES (?, ?, ?)', [nanoid(), ids.testRunId, ids.testCaseId]);
+  await conn.end();
+  await createApiTokenForProject(projectId);
+  await createReportShare({ testRunId: ids.testRunId, projectId });
+  return { ...ids, testCaseTitle, testRunName };
+}
+
+/** For each owner kind, the tables holding its rows and the column that holds the owner's id. */
+const OWNED_ROWS = {
+  project: { projects: 'id', folders: 'projectId', customFields: 'projectId', apiTokens: 'projectId', reportShares: 'projectId', testCases: 'projectId', testRuns: 'projectId' },
+  testCase: { testCases: 'id', testSteps: 'testCaseId', gherkinScenarios: 'testCaseId', testCaseCustomFieldValues: 'testCaseId', testCaseAuditLog: 'testCaseId', testExecutions: 'testCaseId' },
+  testRun: { testRuns: 'id', testExecutions: 'testRunId', reportShares: 'testRunId' },
+} as const;
+type Owner = keyof typeof OWNED_ROWS;
+
+/**
+ * Counts, per table, the rows that belong to a project, test case or test run. Rows are matched on the owner's id
+ * directly, not through a join, so rows a delete left behind are counted too.
+ */
+export async function countOwnedRows(owner: Owner, id: string) {
+  const conn = await connect();
+  const counts: Record<string, number> = {};
+  for (const [table, column] of Object.entries(OWNED_ROWS[owner])) {
+    const [rows] = await conn.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} = ?`, [id]);
+    counts[table] = Number((rows as Array<{ n: number }>)[0].n);
+  }
+  await conn.end();
+  return counts;
+}
+
+/** The countOwnedRows result with n rows in every table (seedProjectContent leaves 1 of each). */
+export function ownedRowCounts(owner: Owner, n: number) {
+  return Object.fromEntries(Object.keys(OWNED_ROWS[owner]).map((table) => [table, n]));
 }
 
 /** Inserts a public report link for a run (as the Share dialog would) and returns its path, e.g. /share/runs/qls_... */

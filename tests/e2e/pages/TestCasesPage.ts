@@ -16,6 +16,7 @@ export class TestCasesPage {
   readonly preconditionsInput: Locator;
   readonly createSubmit: Locator;
   readonly createCancel: Locator;
+  readonly testCaseDeletedToast: Locator;
   
   // Test case detail page locators
   readonly detailBackButton: Locator;
@@ -45,6 +46,7 @@ export class TestCasesPage {
     this.preconditionsInput = page.getByTestId('tc-preconditions-input');
     this.createSubmit = page.getByTestId('tc-create-submit');
     this.createCancel = page.getByTestId('tc-create-cancel');
+    this.testCaseDeletedToast = page.getByText('Test case deleted successfully');
     
     // Test case detail page locators
     this.detailBackButton = page.getByTestId('tc-detail-back-button');
@@ -103,6 +105,12 @@ export class TestCasesPage {
 
   async hasTestCase(title: string) {
     return await this.page.locator(`text=${title}`).count() > 0;
+  }
+
+  /** Deletes a test case from its row in the list, accepting the confirmation prompt. */
+  async deleteTestCase(title: string) {
+    this.page.once('dialog', (dialog) => dialog.accept());
+    await this.page.getByRole('row').filter({ hasText: title }).getByTestId('tc-delete-testcase').click();
   }
   
   // ==================== Test Case Detail & Editing Methods ====================
