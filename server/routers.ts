@@ -215,7 +215,11 @@ export const appRouter = router({
     list: protectedProcedure
       .input(z.object({ projectId: z.string() }))
       .query(async ({ input }) => {
-        return await db.getFoldersByProject(input.projectId);
+        const [list, testCaseCounts] = await Promise.all([
+          db.getFoldersByProject(input.projectId),
+          db.countTestCasesByFolder(input.projectId),
+        ]);
+        return list.map((folder) => ({ ...folder, testCaseCount: testCaseCounts.get(folder.id) ?? 0 }));
       }),
 
     create: protectedProcedure
@@ -236,6 +240,7 @@ export const appRouter = router({
         return await db.createFolder(folder);
       }),
 
+    // The folder's test cases and subfolders move to its parent folder, or to the root
     delete: protectedProcedure
       .input(z.object({ id: z.string() }))
       .mutation(async ({ input }) => {

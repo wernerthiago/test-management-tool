@@ -1,4 +1,4 @@
-import { eq, desc, and, asc, sql, inArray, type SQL } from "drizzle-orm";
+import { eq, desc, and, asc, sql, inArray, isNotNull, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { nanoid } from "nanoid";
 import {
@@ -164,10 +164,41 @@ export async function getFoldersByProject(projectId: string) {
   return await db.select().from(folders).where(eq(folders.projectId, projectId));
 }
 
+/** Counts the test cases in each folder of a project (folders without test cases are left out). */
+export async function countTestCasesByFolder(projectId: string) {
+  const db = await getDb();
+  if (!db) return new Map<string, number>();
+  const rows = await db
+    .select({ folderId: testCases.folderId, count: sql<number>`COUNT(*)` })
+    .from(testCases)
+    .where(and(eq(testCases.projectId, projectId), isNotNull(testCases.folderId)))
+    .groupBy(testCases.folderId);
+  return new Map(rows.map((row) => [row.folderId!, Number(row.count)]));
+}
+
+/**
+ * Deletes a folder. Its test cases and subfolders move up to its parent folder, or to the root if it has none
+ * (or its parent no longer exists).
+ */
 export async function deleteFolder(id: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.delete(folders).where(eq(folders.id, id));
+  await db.transaction(async (tx) => {
+    const [folder] = await tx.select().from(folders).where(eq(folders.id, id)).for("update");
+    if (!folder) return;
+    // folders.create does not check parentId, so make sure the parent is a folder of the same project
+    const [parent] = folder.parentId
+      ? await tx
+          .select({ id: folders.id })
+          .from(folders)
+          .where(and(eq(folders.id, folder.parentId), eq(folders.projectId, folder.projectId)))
+      : [];
+    const newParentId = parent?.id ?? null;
+
+    await tx.update(testCases).set({ folderId: newParentId }).where(eq(testCases.folderId, id));
+    await tx.update(folders).set({ parentId: newParentId }).where(eq(folders.parentId, id));
+    await tx.delete(folders).where(eq(folders.id, id));
+  });
 }
 
 // ===== Custom Fields =====
@@ -190,10 +221,14 @@ export async function getCustomFieldsByProject(projectId: string) {
   return await db.select().from(customFields).where(eq(customFields.projectId, projectId));
 }
 
+/** Deletes a custom field with its values on every test case. */
 export async function deleteCustomField(id: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.delete(customFields).where(eq(customFields.id, id));
+  await db.transaction(async (tx) => {
+    await tx.delete(testCaseCustomFieldValues).where(eq(testCaseCustomFieldValues.customFieldId, id));
+    await tx.delete(customFields).where(eq(customFields.id, id));
+  });
 }
 
 // ===== Test Cases =====

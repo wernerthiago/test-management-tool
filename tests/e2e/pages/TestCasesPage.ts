@@ -108,6 +108,11 @@ export class TestCasesPage {
   }
 
   /** Deletes a test case from its row in the list, accepting the confirmation prompt. */
+  /** The group of test cases listed under a folder name ("Root" for test cases in no folder). */
+  folderGroup(folderName: string): Locator {
+    return this.page.getByTestId(`tc-folder-group-${folderName}`);
+  }
+
   async deleteTestCase(title: string) {
     this.page.once('dialog', (dialog) => dialog.accept());
     await this.page.getByRole('row').filter({ hasText: title }).getByTestId('tc-delete-testcase').click();

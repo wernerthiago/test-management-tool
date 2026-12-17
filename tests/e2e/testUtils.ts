@@ -362,11 +362,16 @@ export async function seedProjectContent(projectId: string, userId: string) {
   return { ...ids, testCaseTitle, testRunName };
 }
 
-/** For each owner kind, the tables holding its rows and the column that holds the owner's id. */
+/**
+ * For each owner kind, the tables holding its rows and the column that holds the owner's id. A [table, column]
+ * pair counts a table under another name, e.g. a folder's subfolders.
+ */
 const OWNED_ROWS = {
   project: { projects: 'id', folders: 'projectId', customFields: 'projectId', apiTokens: 'projectId', reportShares: 'projectId', testCases: 'projectId', testRuns: 'projectId' },
   testCase: { testCases: 'id', testSteps: 'testCaseId', gherkinScenarios: 'testCaseId', testCaseCustomFieldValues: 'testCaseId', testCaseAuditLog: 'testCaseId', testExecutions: 'testCaseId' },
   testRun: { testRuns: 'id', testExecutions: 'testRunId', reportShares: 'testRunId' },
+  folder: { folders: 'id', subfolders: ['folders', 'parentId'], testCases: 'folderId' },
+  customField: { customFields: 'id', testCaseCustomFieldValues: 'customFieldId' },
 } as const;
 type Owner = keyof typeof OWNED_ROWS;
 
@@ -377,9 +382,10 @@ type Owner = keyof typeof OWNED_ROWS;
 export async function countOwnedRows(owner: Owner, id: string) {
   const conn = await connect();
   const counts: Record<string, number> = {};
-  for (const [table, column] of Object.entries(OWNED_ROWS[owner])) {
+  for (const [name, spec] of Object.entries(OWNED_ROWS[owner]) as Array<[string, string | readonly [string, string]]>) {
+    const [table, column] = typeof spec === 'string' ? [name, spec] : spec;
     const [rows] = await conn.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} = ?`, [id]);
-    counts[table] = Number((rows as Array<{ n: number }>)[0].n);
+    counts[name] = Number((rows as Array<{ n: number }>)[0].n);
   }
   await conn.end();
   return counts;
@@ -388,4 +394,34 @@ export async function countOwnedRows(owner: Owner, id: string) {
 /** The countOwnedRows result with n rows in every table (seedProjectContent leaves 1 of each). */
 export function ownedRowCounts(owner: Owner, n: number) {
   return Object.fromEntries(Object.keys(OWNED_ROWS[owner]).map((table) => [table, n]));
+}
+
+export async function createFolder({ projectId, name, parentId }: { projectId: string; name: string; parentId?: string }) {
+  const id = nanoid();
+  const conn = await connect();
+  await conn.query('INSERT INTO folders (id, projectId, name, parentId) VALUES (?, ?, ?, ?)', [id, projectId, name, parentId ?? null]);
+  await conn.end();
+  return { id, projectId, name, parentId: parentId ?? null };
+}
+
+export async function setCustomFieldValue({ testCaseId, customFieldId, value }: { testCaseId: string; customFieldId: string; value: string }) {
+  const conn = await connect();
+  await conn.query('INSERT INTO testCaseCustomFieldValues (id, testCaseId, customFieldId, value) VALUES (?, ?, ?, ?)', [nanoid(), testCaseId, customFieldId, value]);
+  await conn.end();
+}
+
+/** The folder a test case is in (null: the root). */
+export async function getTestCaseFolderId(testCaseId: string) {
+  const conn = await connect();
+  const [rows] = await conn.query('SELECT folderId FROM testCases WHERE id = ?', [testCaseId]);
+  await conn.end();
+  return (rows as Array<{ folderId: string | null }>)[0].folderId;
+}
+
+/** The parent of a folder (null: a top-level folder). */
+export async function getFolderParentId(folderId: string) {
+  const conn = await connect();
+  const [rows] = await conn.query('SELECT parentId FROM folders WHERE id = ?', [folderId]);
+  await conn.end();
+  return (rows as Array<{ parentId: string | null }>)[0].parentId;
 }
