@@ -8,6 +8,7 @@ import mysql from "mysql2/promise";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import playwrightReporter from "../playwrightReporter";
+import shareRouter from "../shareRouter";
 import authRouter, { ensureDefaultAdmin } from "../authRouter";
 import { closeDb, getDb, pingDb } from "../db";
 import { serveStatic, setupVite } from "./vite";
@@ -72,6 +73,8 @@ async function startServer() {
   app.use("/api/playwright", playwrightReporter);
   // Email/username + password login
   app.use("/api/auth", authRouter);
+  // Public, read-only run reports (no login); must come before the SPA fallback
+  app.use("/share", shareRouter);
   // tRPC API
   app.use(
     "/api/trpc",

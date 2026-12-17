@@ -11,10 +11,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { ArrowLeftIcon, EditIcon, CheckCircle2Icon, XCircleIcon, MinusCircleIcon, BanIcon, DownloadIcon, CheckIcon, PieChart as PieChartIcon, X as XIcon } from "lucide-react";
+import { ArrowLeftIcon, EditIcon, CheckCircle2Icon, XCircleIcon, MinusCircleIcon, BanIcon, DownloadIcon, ChevronDownIcon, ChevronRightIcon, FileCodeIcon, FileTextIcon, PieChart as PieChartIcon, Share2Icon, X as XIcon } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import { TestCaseSelectionModal } from "@/components/TestCaseSelectionModal";
+import { ShareReportDialog } from "@/components/ShareReportDialog";
+import { formatDuration } from "@shared/format";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { domToPng } from "modern-screenshot";
@@ -47,6 +50,9 @@ export default function TestRunDetail() {
   const [selectionModalOpen, setSelectionModalOpen] = useState(false);
   const [graphModalOpen, setGraphModalOpen] = useState(false);
   const [selectedExecutions, setSelectedExecutions] = useState<Set<string>>(new Set());
+  const [shareOpen, setShareOpen] = useState(false);
+  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
+  const [exportingHtml, setExportingHtml] = useState(false);
 
   useEffect(() => {
     const projectId = localStorage.getItem("selectedProjectId");
@@ -200,6 +206,33 @@ export default function TestRunDetail() {
     toast.success("PDF exported successfully");
   };
 
+  /** Same self-contained page as the public link, rendered by the server. */
+  const exportToHTML = async () => {
+    if (!testRun) return;
+    setExportingHtml(true);
+    try {
+      const { html, fileName } = await utils.client.testRuns.reportHtml.query({ id: testRun.id });
+      const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success("HTML report exported");
+    } catch (error) {
+      toast.error(`Failed to export HTML: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setExportingHtml(false);
+    }
+  };
+
+  const toggleRowDetails = (executionId: string) => {
+    const next = new Set(expandedRows);
+    if (next.has(executionId)) next.delete(executionId);
+    else next.add(executionId);
+    setExpandedRows(next);
+  };
+
   const graphData = testRun
     ? [
         { name: "Passed", value: testRun.executions.filter((e) => e.status === "passed").length, color: "#10b981" },
@@ -280,9 +313,28 @@ export default function TestRunDetail() {
           </div>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={exportToPDF}>
-            <DownloadIcon className="h-4 w-4 mr-2" />
-            Export PDF
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" disabled={exportingHtml} data-testid="run-export">
+                <DownloadIcon className="h-4 w-4 mr-2" />
+                Export
+                <ChevronDownIcon className="h-4 w-4 ml-1" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={exportToPDF} data-testid="run-export-pdf">
+                <FileTextIcon className="h-4 w-4 mr-2" />
+                PDF
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={exportToHTML} data-testid="run-export-html">
+                <FileCodeIcon className="h-4 w-4 mr-2" />
+                HTML report
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button variant="outline" onClick={() => setShareOpen(true)} data-testid="run-share">
+            <Share2Icon className="h-4 w-4 mr-2" />
+            Share
           </Button>
           <Button onClick={() => setGraphModalOpen(true)}>
             <PieChartIcon className="h-4 w-4 mr-2" />
@@ -404,6 +456,7 @@ export default function TestRunDetail() {
                 <TableHead>Test Case ID</TableHead>
                 <TableHead>Title</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead className="text-right">Duration</TableHead>
                 <TableHead>Executed</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
@@ -426,7 +479,33 @@ export default function TestRunDetail() {
                       TC-{exec.testCaseNumber}
                     </Button>
                   </TableCell>
-                  <TableCell>{exec.testCaseTitle}</TableCell>
+                  <TableCell className="max-w-xl whitespace-normal">
+                    <div>{exec.testCaseTitle}</div>
+                    {(exec.errorMessage || exec.comment) && (
+                      <>
+                        <button
+                          type="button"
+                          className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                          onClick={() => toggleRowDetails(exec.id)}
+                          aria-expanded={expandedRows.has(exec.id)}
+                          data-testid="execution-details-toggle"
+                        >
+                          {expandedRows.has(exec.id) ? <ChevronDownIcon className="h-3 w-3" /> : <ChevronRightIcon className="h-3 w-3" />}
+                          {exec.errorMessage ? "Error details" : "Comment"}
+                        </button>
+                        {expandedRows.has(exec.id) && (
+                          <div className="mt-1 space-y-2" data-testid="execution-details">
+                            {exec.errorMessage && (
+                              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted/50 p-2 font-mono text-xs">
+                                {exec.errorMessage}
+                              </pre>
+                            )}
+                            {exec.comment && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{exec.comment}</p>}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Badge className={statusColors[exec.status]}>
                       <span className="flex items-center gap-1">
@@ -434,6 +513,9 @@ export default function TestRunDetail() {
                         {exec.status.replace("_", " ")}
                       </span>
                     </Badge>
+                  </TableCell>
+                  <TableCell className="text-right text-sm tabular-nums text-muted-foreground">
+                    {exec.duration != null ? formatDuration(exec.duration) : "-"}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     {exec.executedAt ? new Date(exec.executedAt).toLocaleString() : "-"}
@@ -450,6 +532,7 @@ export default function TestRunDetail() {
                         <SelectItem value="passed">Passed</SelectItem>
                         <SelectItem value="failed">Failed</SelectItem>
                         <SelectItem value="blocked">Blocked</SelectItem>
+                        <SelectItem value="skipped">Skipped</SelectItem>
                         <SelectItem value="not_run">Not Run</SelectItem>
                       </SelectContent>
                     </Select>
@@ -583,6 +666,8 @@ export default function TestRunDetail() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ShareReportDialog testRunId={testRun.id} open={shareOpen} onOpenChange={setShareOpen} />
 
       {/* Test Case Selection Modal */}
       {testCases && folders && customFields && (

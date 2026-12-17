@@ -133,7 +133,7 @@ export async function clearAllTables() {
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
   const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
-  const tables = ['testExecutions','testRuns','testCaseCustomFieldValues','gherkinScenarios','testSteps','testCases','folders','projects','users','customFields'];
+  const tables = ['reportShares','testExecutions','testRuns','testCaseCustomFieldValues','gherkinScenarios','testSteps','testCases','folders','projects','users','customFields'];
   for (const t of tables) {
     try { await conn.query(`DELETE FROM ${t}`); } catch (e) { /* ignore */ }
   }
@@ -215,6 +215,9 @@ export async function createTestExecution({
   status,
   executedBy,
   executedAt,
+  duration,
+  comment,
+  errorMessage,
 }: {
   id?: string;
   testRunId: string;
@@ -222,6 +225,9 @@ export async function createTestExecution({
   status?: 'not_run' | 'passed' | 'failed' | 'blocked' | 'skipped';
   executedBy?: string;
   executedAt?: Date;
+  duration?: number;
+  comment?: string;
+  errorMessage?: string;
 }) {
   const cfg = await resolveConnectionConfig();
   const user = cfg.user ?? 'root';
@@ -232,8 +238,8 @@ export async function createTestExecution({
   const execStatus = status ?? 'not_run';
   
   await conn.query(
-    'INSERT INTO testExecutions (id, testRunId, testCaseId, status, executedBy, executedAt) VALUES (?, ?, ?, ?, ?, ?)',
-    [executionId, testRunId, testCaseId, execStatus, executedBy ?? null, executedAt ?? null]
+    'INSERT INTO testExecutions (id, testRunId, testCaseId, status, executedBy, executedAt, duration, comment, errorMessage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [executionId, testRunId, testCaseId, execStatus, executedBy ?? null, executedAt ?? null, duration ?? null, comment ?? null, errorMessage ?? null]
   );
   
   await conn.end();
@@ -307,7 +313,7 @@ export async function deleteProjectData(projectId: string) {
   for (const table of ['testExecutions', 'testSteps', 'gherkinScenarios', 'testCaseCustomFieldValues', 'testCaseAuditLog']) {
     await conn.query(`DELETE x FROM ${table} x JOIN testCases c ON x.testCaseId = c.id WHERE c.projectId = ?`, [projectId]);
   }
-  for (const table of ['testRuns', 'testCases', 'customFields', 'folders', 'apiTokens']) {
+  for (const table of ['testRuns', 'testCases', 'customFields', 'folders', 'apiTokens', 'reportShares']) {
     await conn.query(`DELETE FROM ${table} WHERE projectId = ?`, [projectId]);
   }
   await conn.query('DELETE FROM projects WHERE id = ?', [projectId]);
@@ -317,7 +323,7 @@ export async function deleteProjectData(projectId: string) {
 /**
  * Fills a project with one row in every table that belongs to it: a folder, a custom field, a reporter token,
  * a test case (in no folder) with a step, a Gherkin scenario, a value for the custom field and an audit log entry,
- * and a test run with an execution of that test case.
+ * and a test run with an execution of that test case and a public report link.
  */
 export async function seedProjectContent(projectId: string, userId: string) {
   const ids = { folderId: nanoid(), customFieldId: nanoid(), testCaseId: nanoid(), testRunId: nanoid() };
@@ -335,14 +341,15 @@ export async function seedProjectContent(projectId: string, userId: string) {
   await conn.query('INSERT INTO testExecutions (id, testRunId, testCaseId) VALUES (?, ?, ?)', [nanoid(), ids.testRunId, ids.testCaseId]);
   await conn.end();
   await createApiTokenForProject(projectId);
+  await createReportShare({ testRunId: ids.testRunId, projectId });
   return { ...ids, testCaseTitle, testRunName };
 }
 
 /** For each owner kind, the tables holding its rows and the column that holds the owner's id. */
 const OWNED_ROWS = {
-  project: { projects: 'id', folders: 'projectId', customFields: 'projectId', apiTokens: 'projectId', testCases: 'projectId', testRuns: 'projectId' },
+  project: { projects: 'id', folders: 'projectId', customFields: 'projectId', apiTokens: 'projectId', reportShares: 'projectId', testCases: 'projectId', testRuns: 'projectId' },
   testCase: { testCases: 'id', testSteps: 'testCaseId', gherkinScenarios: 'testCaseId', testCaseCustomFieldValues: 'testCaseId', testCaseAuditLog: 'testCaseId', testExecutions: 'testCaseId' },
-  testRun: { testRuns: 'id', testExecutions: 'testRunId' },
+  testRun: { testRuns: 'id', testExecutions: 'testRunId', reportShares: 'testRunId' },
 } as const;
 type Owner = keyof typeof OWNED_ROWS;
 
@@ -364,4 +371,21 @@ export async function countOwnedRows(owner: Owner, id: string) {
 /** The countOwnedRows result with n rows in every table (seedProjectContent leaves 1 of each). */
 export function ownedRowCounts(owner: Owner, n: number) {
   return Object.fromEntries(Object.keys(OWNED_ROWS[owner]).map((table) => [table, n]));
+}
+
+/** Inserts a public report link for a run (as the Share dialog would) and returns its path, e.g. /share/runs/qls_... */
+export async function createReportShare({ testRunId, projectId, expiresAt }: { testRunId: string; projectId: string; expiresAt?: Date }) {
+  const crypto = await import('crypto');
+  const token = 'qls_' + crypto.randomBytes(32).toString('base64url');
+  const conn = await connect();
+  await conn.query('INSERT INTO reportShares (id, testRunId, projectId, token, createdBy, expiresAt) VALUES (?, ?, ?, ?, ?, ?)', [nanoid(), testRunId, projectId, token, 'e2e', expiresAt ?? null]);
+  await conn.end();
+  return `/share/runs/${token}`;
+}
+
+export async function getReportShareByRun(testRunId: string) {
+  const conn = await connect();
+  const [rows] = await conn.query('SELECT token, expiresAt, lastViewedAt FROM reportShares WHERE testRunId = ?', [testRunId]);
+  await conn.end();
+  return (rows as Array<{ token: string; expiresAt: Date | null; lastViewedAt: Date | null }>)[0] ?? null;
 }

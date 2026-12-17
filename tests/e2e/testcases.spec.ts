@@ -236,7 +236,7 @@ test.describe('Test Cases - Complete Coverage', () => {
       await expect(tc.testCaseDeletedToast).toBeVisible();
       expect(await utils.countOwnedRows('testCase', testCaseId)).toEqual(utils.ownedRowCounts('testCase', 0));
       // The run that included the test case stays, without its execution
-      expect(await utils.countOwnedRows('testRun', testRunId)).toEqual({ testRuns: 1, testExecutions: 0 });
+      expect(await utils.countOwnedRows('testRun', testRunId)).toEqual({ ...utils.ownedRowCounts('testRun', 1), testExecutions: 0 });
     });
   });
   

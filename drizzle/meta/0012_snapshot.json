@@ -1,8 +1,8 @@
 {
-  "id": "1006e66f-fb68-4dfa-926b-37ee433397a2",
-  "prevId": "b8ec1650-face-43c4-89fe-c4de89007b4f",
   "version": "5",
   "dialect": "mysql",
+  "id": "dd349a02-3599-4a6f-af70-69d234e71485",
+  "prevId": "b8ec1650-face-43c4-89fe-c4de89007b4f",
   "tables": {
     "apiTokens": {
       "name": "apiTokens",
@@ -214,8 +214,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {
@@ -373,8 +373,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {},
@@ -388,6 +388,101 @@
         }
       },
       "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "reportShares": {
+      "name": "reportShares",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "testRunId": {
+          "name": "testRunId",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "projectId": {
+          "name": "projectId",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "token": {
+          "name": "token",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "createdBy": {
+          "name": "createdBy",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "createdAt": {
+          "name": "createdAt",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": "(now())"
+        },
+        "expiresAt": {
+          "name": "expiresAt",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "lastViewedAt": {
+          "name": "lastViewedAt",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "project_idx": {
+          "name": "project_idx",
+          "columns": [
+            "projectId"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "reportShares_id": {
+          "name": "reportShares_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "reportShares_testRunId_unique": {
+          "name": "reportShares_testRunId_unique",
+          "columns": [
+            "testRunId"
+          ]
+        },
+        "reportShares_token_unique": {
+          "name": "reportShares_token_unique",
+          "columns": [
+            "token"
+          ]
+        }
+      },
       "checkConstraint": {}
     },
     "testCaseAuditLog": {
@@ -636,8 +731,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {
@@ -749,8 +844,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {
@@ -1026,9 +1121,9 @@
   },
   "views": {},
   "_meta": {
-    "columns": {},
     "schemas": {},
-    "tables": {}
+    "tables": {},
+    "columns": {}
   },
   "internal": {
     "tables": {},

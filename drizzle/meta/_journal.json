@@ -89,8 +89,15 @@
     {
       "idx": 12,
       "version": "5",
-      "when": 1797543206383,
-      "tag": "0012_delete_orphaned_rows",
+      "when": 1797539074250,
+      "tag": "0012_report_shares",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "5",
+      "when": 1797544421608,
+      "tag": "0013_delete_orphaned_rows",
       "breakpoints": true
     }
   ]

@@ -229,3 +229,25 @@ export const apiTokens = mysqlTable("apiTokens", {
 
 export type ApiToken = typeof apiTokens.$inferSelect;
 export type InsertApiToken = typeof apiTokens.$inferInsert;
+
+
+/**
+ * Public, read-only links to a test run's HTML report (one per run). Anyone with the URL can view the report
+ * without signing in, so the token is a long random value. It is stored as is (not hashed) so the link can be
+ * copied again later; it only grants read access to one run. Revoking deletes the row.
+ */
+export const reportShares = mysqlTable("reportShares", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  testRunId: varchar("testRunId", { length: 64 }).notNull().unique(),
+  projectId: varchar("projectId", { length: 64 }).notNull(),
+  token: varchar("token", { length: 64 }).notNull().unique(),
+  createdBy: varchar("createdBy", { length: 64 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow(),
+  expiresAt: timestamp("expiresAt"), // null = never expires
+  lastViewedAt: timestamp("lastViewedAt"),
+}, (table) => ({
+  projectIdx: index("project_idx").on(table.projectId),
+}));
+
+export type ReportShare = typeof reportShares.$inferSelect;
+export type InsertReportShare = typeof reportShares.$inferInsert;
