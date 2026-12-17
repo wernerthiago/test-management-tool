@@ -77,15 +77,52 @@ export async function createTestUser({ id, name, email, password, role, mustChan
   return { id: userId, name: name ?? 'Test User', email: userEmail };
 }
 
-export async function createTestProject({ id, name, createdBy }: { id?: string; name?: string; createdBy?: string }) {
+export async function createTestProject({ id, name, createdBy, teamId }: { id?: string; name?: string; createdBy?: string; teamId?: string }) {
   const cfg = await resolveConnectionConfig();
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
   const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
   const projectId = id ?? nanoid();
-  await conn.query('INSERT INTO projects (id, name, description, createdBy) VALUES (?, ?, ?, ?)', [projectId, name ?? 'Test Project', '', createdBy ?? '']);
+  await conn.query('INSERT INTO projects (id, name, description, createdBy, teamId) VALUES (?, ?, ?, ?, ?)', [projectId, name ?? 'Test Project', '', createdBy ?? '', teamId ?? null]);
   await conn.end();
   return { id: projectId, name };
+}
+
+export async function createTestTeam({ name, description, createdBy }: { name: string; description?: string; createdBy: string }) {
+  const id = nanoid();
+  const conn = await connect();
+  await conn.query('INSERT INTO teams (id, name, description, createdBy) VALUES (?, ?, ?, ?)', [id, name, description ?? null, createdBy]);
+  await conn.end();
+  return { id, name };
+}
+
+/** The teams with this name (tests use unique names, so normally one). */
+export async function getTeamsByName(name: string) {
+  const conn = await connect();
+  const [rows] = await conn.query('SELECT id, name, description, createdBy FROM teams WHERE name = ?', [name]);
+  await conn.end();
+  return rows as Array<{ id: string; name: string; description: string | null; createdBy: string }>;
+}
+
+export async function getTeamById(id: string) {
+  const conn = await connect();
+  const [rows] = await conn.query('SELECT id, name, description FROM teams WHERE id = ?', [id]);
+  await conn.end();
+  return (rows as Array<{ id: string; name: string; description: string | null }>)[0] ?? null;
+}
+
+export async function deleteTeamById(id: string) {
+  const conn = await connect();
+  await conn.query('DELETE FROM teams WHERE id = ?', [id]);
+  await conn.end();
+}
+
+/** A project looked up by its (unique in tests) name, with its team (teamId null: no team). */
+export async function getProjectByName(name: string) {
+  const conn = await connect();
+  const [rows] = await conn.query('SELECT id, teamId FROM projects WHERE name = ?', [name]);
+  await conn.end();
+  return (rows as Array<{ id: string; teamId: string | null }>)[0] ?? null;
 }
 
 export async function createSessionCookieForUser(userId: string, opts?: { name?: string; expiresInMs?: number }) {
@@ -133,7 +170,7 @@ export async function clearAllTables() {
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
   const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
-  const tables = ['reportShares','testExecutions','testRuns','testCaseCustomFieldValues','gherkinScenarios','testSteps','testCases','folders','projects','users','customFields'];
+  const tables = ['reportShares','testExecutions','testRuns','testCaseCustomFieldValues','gherkinScenarios','testSteps','testCases','folders','projects','teams','users','customFields'];
   for (const t of tables) {
     try { await conn.query(`DELETE FROM ${t}`); } catch (e) { /* ignore */ }
   }
@@ -393,11 +430,12 @@ const OWNED_ROWS = {
   testRun: { testRuns: 'id', testExecutions: 'testRunId', reportShares: 'testRunId' },
   folder: { folders: 'id', subfolders: ['folders', 'parentId'], testCases: 'folderId' },
   customField: { customFields: 'id', testCaseCustomFieldValues: 'customFieldId' },
+  team: { teams: 'id', projects: 'teamId' },
 } as const;
 type Owner = keyof typeof OWNED_ROWS;
 
 /**
- * Counts, per table, the rows that belong to a project, test case or test run. Rows are matched on the owner's id
+ * Counts, per table, the rows that belong to a project, test case, test run, folder, custom field or team. Rows are matched on the owner's id
  * directly, not through a join, so rows a delete left behind are counted too.
  */
 export async function countOwnedRows(owner: Owner, id: string) {
