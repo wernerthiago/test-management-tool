@@ -4,6 +4,7 @@ import {
   MAX_TEXT_LENGTH,
   MAX_TITLE_LENGTH,
   MAX_WARNINGS,
+  caseTitle,
   cleanDuration,
   cleanText,
   cleanTitle,
@@ -89,6 +90,18 @@ describe("cleaning", () => {
     expect(cleanTitle("t".repeat(800))).toHaveLength(MAX_TITLE_LENGTH);
   });
 
+  it("titles a test in describe blocks with them, as Playwright prints it", () => {
+    expect(caseTitle("works", ["Login", "with SSO"])).toBe(
+      "Login › with SSO › works"
+    );
+    expect(caseTitle(" works\n", ["", " Login\t"])).toBe("Login › works");
+    expect(caseTitle("works", [])).toBe(cleanTitle("works"));
+    expect(caseTitle("", null)).toBe("(untitled)");
+    expect(caseTitle("t".repeat(400), ["d".repeat(400)])).toHaveLength(
+      MAX_TITLE_LENGTH
+    );
+  });
+
   it("rounds durations and drops impossible ones", () => {
     expect(cleanDuration(12.6)).toBe(13);
     expect(cleanDuration(-1)).toBeNull();
@@ -172,6 +185,147 @@ describe("planRun", () => {
       "created",
       "created",
     ]);
+  });
+
+  describe("tests in describe blocks", () => {
+    // What reporters that sent only the test's own title created
+    const OLD_CASE: TestCaseRef = {
+      id: "old",
+      testCaseNumber: 20,
+      title: "works",
+    };
+
+    it("gives tests with the same title in different describe blocks a case each", () => {
+      const plan = planRun(
+        [],
+        [
+          result({ title: "works", suitePath: ["Login"] }),
+          result({ title: "works", suitePath: ["Search"], status: "failed" }),
+        ],
+        ids()
+      );
+
+      expect(plan.newCases.map(c => c.title)).toEqual([
+        "Login › works",
+        "Search › works",
+      ]);
+      expect(plan.executions.map(e => e.testCaseId)).toEqual([
+        "new-1",
+        "new-2",
+      ]);
+      expect(plan.matches.map(m => m.title)).toEqual([
+        "Login › works",
+        "Search › works",
+      ]);
+    });
+
+    it("still links a test to a case named by its own title alone, so existing cases keep their history", () => {
+      const plan = planRun(
+        [OLD_CASE],
+        [result({ title: "works", suitePath: ["Login"] })],
+        ids()
+      );
+
+      expect(plan.executions[0].testCaseId).toBe("old");
+      expect(plan.matches[0]).toMatchObject({
+        title: "Login › works",
+        testCase: "TC-20",
+        matchedBy: "title",
+      });
+      expect(plan.newCases).toEqual([]);
+      expect(plan.warnings).toEqual([]);
+    });
+
+    it("prefers a case with the full title to one with the test's own title", () => {
+      const plan = planRun(
+        [{ id: "full", testCaseNumber: 21, title: "Login › works" }, OLD_CASE],
+        [result({ title: "works", suitePath: ["Login"] })],
+        ids()
+      );
+
+      expect(plan.executions[0].testCaseId).toBe("full");
+    });
+
+    it("gives no test the case named by its own title when other tests of the upload have that title too", () => {
+      const plan = planRun(
+        [OLD_CASE],
+        [
+          // The same test in two browsers, then another test with the same title
+          result({ title: "works", suitePath: ["Login"] }),
+          result({ title: "works", suitePath: ["Login"] }),
+          result({ title: "works", suitePath: ["Search"] }),
+        ],
+        ids()
+      );
+
+      expect(plan.newCases.map(c => c.title)).toEqual([
+        "Login › works",
+        "Search › works",
+      ]);
+      expect(plan.executions.map(e => e.testCaseId)).toEqual([
+        "new-1",
+        "new-1",
+        "new-2",
+      ]);
+      expect(plan.warnings).toEqual([
+        '"Login › works" gets a new case rather than TC-20 "works": 2 tests in this upload are titled "works". Link the right one to TC-20 to keep its history there',
+        '"Search › works" gets a new case rather than TC-20 "works": 2 tests in this upload are titled "works". Link the right one to TC-20 to keep its history there',
+      ]);
+    });
+
+    it("keeps the case for a top-level test with that title, while the test in describe blocks gets a new one", () => {
+      const plan = planRun(
+        [OLD_CASE],
+        [
+          result({ title: "works" }),
+          result({ title: "works", suitePath: ["Login"] }),
+        ],
+        ids()
+      );
+
+      expect(plan.executions.map(e => e.testCaseId)).toEqual(["old", "new-1"]);
+      expect(plan.newCases.map(c => c.title)).toEqual(["Login › works"]);
+    });
+
+    it("does not count a test linked by reference as sharing the title", () => {
+      const plan = planRun(
+        [OLD_CASE, ...CASES],
+        [
+          result({ title: "works", suitePath: ["Login"], testCaseNumber: 12 }),
+          result({ title: "works", suitePath: ["Search"] }),
+        ],
+        ids()
+      );
+
+      expect(plan.executions.map(e => e.testCaseId)).toEqual(["c12", "old"]);
+      expect(plan.warnings).toEqual([]);
+    });
+
+    it("looks for a TC number in the test's own title only, not in its describe blocks", () => {
+      const plan = planRun(
+        CASES,
+        [
+          result({ title: "pays", suitePath: ["TC-12 Checkout"] }),
+          result({ title: "TC-7 pays", suitePath: ["Checkout"] }),
+        ],
+        ids()
+      );
+
+      expect(plan.matches.map(m => [m.title, m.testCase])).toEqual([
+        ["TC-12 Checkout › pays", null],
+        ["Checkout › TC-7 pays", "TC-7"],
+      ]);
+    });
+  });
+
+  it("reports each distinct warning once", () => {
+    const plan = planRun(
+      [],
+      [result({ testCaseNumber: 99 }), result({ testCaseNumber: 99 })],
+      ids()
+    );
+
+    expect(plan.warnings).toHaveLength(1);
   });
 
   it("keeps status, duration, error and comment, cleaned", () => {

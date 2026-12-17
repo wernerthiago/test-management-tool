@@ -37,7 +37,10 @@ export const MAX_WARNINGS = 50;
 export const MAX_DRY_RUN_RESULTS = 1_000;
 
 export type IngestResult = {
+  /** The test's own title */
   title: string;
+  /** Groups the test is in, outermost first (Playwright's describe blocks); they prefix the case title */
+  suitePath?: string[] | null;
   status: ExecutionStatus;
   durationMs?: number | null;
   errorMessage?: string | null;
@@ -64,6 +67,8 @@ export type RunPlan = AutomationRunPlan & {
 const ANSI_ESCAPE = /\u001b\[[0-9;]*[A-Za-z]/g;
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 const TITLE_REFERENCE = /TC-(\d+)/;
+/** Between a test's describe blocks and its title in a case title, as Playwright prints them: "Login › works" */
+export const SUITE_SEPARATOR = " › ";
 
 /** Cuts text to `max` characters, marking the cut. */
 export function truncate(text: string, max: number): string {
@@ -82,14 +87,26 @@ export function cleanText(
   return text ? truncate(text, max) : null;
 }
 
-/** A single-line title: whitespace collapsed, cut to the column size. */
-export function cleanTitle(value: string): string {
-  const title = value
+function singleLine(value: string): string {
+  return value
     .replace(ANSI_ESCAPE, "")
     .replace(CONTROL_CHARS, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return truncate(title || "(untitled)", MAX_TITLE_LENGTH);
+}
+
+/** A single-line title: whitespace collapsed, cut to the column size. */
+export function cleanTitle(value: string): string {
+  return truncate(singleLine(value) || "(untitled)", MAX_TITLE_LENGTH);
+}
+
+/** The case title of a test: its describe blocks, then its own title ("Login › works"), cut to the column size. */
+export function caseTitle(title: string, suitePath?: string[] | null): string {
+  const parts = (suitePath ?? []).map(singleLine).filter(Boolean);
+  return truncate(
+    [...parts, singleLine(title) || "(untitled)"].join(SUITE_SEPARATOR),
+    MAX_TITLE_LENGTH
+  );
 }
 
 /** "TC-12", "tc-12" or "12" → 12; anything else → null. */
@@ -117,8 +134,12 @@ export function cleanDuration(value: unknown): number | null {
 
 /**
  * Links each result to a case of the project, in this order:
- * 1. its explicit reference (testCaseNumber), 2. a "TC-<n>" in its title, 3. a case with exactly the same title
- * (the newest, if several), 4. a new automated case, shared by every result with that title in this upload.
+ * 1. its explicit reference (testCaseNumber), 2. a "TC-<n>" in its own title (not in its describe blocks), 3. a case
+ * with exactly its case title, describe blocks included (the newest, if several), 4. for a test in describe blocks, a
+ * case with just its own title, as reporters named cases before they sent describe blocks; but not when another test
+ * of this upload that is matched by title has the same own title in other describe blocks (or none): then nobody can
+ * tell whose history that case holds, so this one gets a new case and a warning, 5. a new automated case, shared by
+ * every result with that case title in this upload (the same test in several browsers or on several devices).
  * A reference to a case that does not exist falls through to the title rules and adds a warning.
  */
 export function planRun(
@@ -141,26 +162,52 @@ export function planRun(
     warnings: [],
   };
   const warn = (message: string) => {
-    if (plan.warnings.length < MAX_WARNINGS) plan.warnings.push(message);
+    if (plan.warnings.length < MAX_WARNINGS && !plan.warnings.includes(message))
+      plan.warnings.push(message);
   };
 
-  for (const result of results) {
-    const title = cleanTitle(result.title);
+  const resolved = results.map(result => {
+    const ownTitle = cleanTitle(result.title);
     const reference =
-      result.testCaseNumber ?? findTestCaseReferenceInTitle(title);
-    let testCase: TestCaseRef | undefined;
+      result.testCaseNumber ?? findTestCaseReferenceInTitle(ownTitle);
+    return {
+      result,
+      ownTitle,
+      title: caseTitle(result.title, result.suitePath),
+      reference,
+      referenced: reference != null ? byNumber.get(reference) : undefined,
+    };
+  });
+  // Case titles of the tests matched by title, per own title: when "works" is both "Login › works" and
+  // "Search › works", neither may take over a case named just "works"
+  const titlesByOwnTitle = new Map<string, Set<string>>();
+  for (const r of resolved) {
+    if (r.referenced) continue;
+    const titles = titlesByOwnTitle.get(r.ownTitle) ?? new Set<string>();
+    titles.add(r.title);
+    titlesByOwnTitle.set(r.ownTitle, titles);
+  }
+
+  for (const { result, ownTitle, title, reference, referenced } of resolved) {
+    let testCase = referenced;
     let matchedBy: ResultMatch["matchedBy"] = "reference";
 
-    if (reference != null) {
-      testCase = byNumber.get(reference);
-      if (!testCase)
-        warn(
-          `TC-${reference} (from "${title}") does not exist in this project; matched by title instead`
-        );
-    }
+    if (reference != null && !testCase)
+      warn(
+        `TC-${reference} (from "${title}") does not exist in this project; matched by title instead`
+      );
     if (!testCase) {
-      testCase = byTitle.get(title);
       matchedBy = "title";
+      testCase = byTitle.get(title);
+      const ownTitleCase = byTitle.get(ownTitle);
+      if (!testCase && title !== ownTitle && ownTitleCase) {
+        const sharing = titlesByOwnTitle.get(ownTitle)!.size;
+        if (sharing === 1) testCase = ownTitleCase;
+        else
+          warn(
+            `"${title}" gets a new case rather than TC-${ownTitleCase.testCaseNumber} "${ownTitle}": ${sharing} tests in this upload are titled "${ownTitle}". Link the right one to TC-${ownTitleCase.testCaseNumber} to keep its history there`
+          );
+      }
     }
 
     let testCaseId: string;

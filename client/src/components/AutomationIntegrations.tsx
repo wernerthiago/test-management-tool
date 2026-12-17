@@ -188,6 +188,17 @@ export function AutomationIntegrations() {
                 exact title, or a new automated case is created
               </li>
               <li>
+                A test in <code>describe</code> blocks is titled with them, as
+                Playwright prints it (<code>Login › works</code>). Tests with
+                the same title at the top level of different files share one
+                case: give them a <code>describe</code> block or a tag
+              </li>
+              <li>
+                A test that runs in several projects (browsers, devices) is one
+                case with a result per project, and each result notes its
+                project
+              </li>
+              <li>
                 To check the setup without recording anything, run once with{" "}
                 <code>QUALITYLOOM_DRY_RUN=true</code>: the reporter prints which
                 case each test would go to

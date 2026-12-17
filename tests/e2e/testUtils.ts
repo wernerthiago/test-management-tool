@@ -346,13 +346,13 @@ export async function getTestRunsByProject(projectId: string) {
   return rows as Array<{ id: string; runNumber: number; name: string; description: string | null; createdBy: string; executions: number }>;
 }
 
-/** A run's results with their cases, as an upload recorded them (ordered by TC number). */
+/** A run's results with their cases, as an upload recorded them, in the run page's order (TC number, then comment). */
 export async function getExecutionsByRun(testRunId: string) {
   const conn = await connect();
   const [rows] = await conn.query(
     `SELECT c.testCaseNumber, c.title, e.status, e.duration, e.errorMessage, e.comment, e.executedBy
        FROM testExecutions e JOIN testCases c ON c.id = e.testCaseId
-      WHERE e.testRunId = ? ORDER BY c.testCaseNumber, e.id`,
+      WHERE e.testRunId = ? ORDER BY c.testCaseNumber, e.executedAt, e.comment, e.id`,
     [testRunId]
   );
   await conn.end();

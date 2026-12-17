@@ -17,6 +17,7 @@ import {
   truncate,
   type IngestResult,
 } from "./ingest/plan";
+import { playwrightToResults } from "./ingest/playwright";
 
 const router = Router();
 
@@ -31,6 +32,10 @@ const resultSchema = z.object({
     .string({ error: "required (the test's title)" })
     .trim()
     .min(1, "must not be empty"),
+  /** The test's describe blocks, outermost first; they prefix the case title ("Login › works") */
+  suitePath: z.array(z.string()).nullish(),
+  /** The Playwright project (browser, device) the test ran in */
+  playwrightProject: z.string().nullish(),
   status: z
     .string()
     .nullish()
@@ -86,8 +91,9 @@ function describeIssues(error: z.ZodError) {
 /**
  * POST /api/playwright/report — JSON results from the QualityLoom Playwright reporter
  * (integrations/playwright/qualityloom-reporter.ts, also shown in Settings > Automation).
- * Body: { runName, description?, projectId?, results: [{ testCaseTitle, status?, duration?, errorMessage?, comment?,
- * testCaseId?, priority? }] }. Add ?dryRun=true to see how results would be matched without recording anything.
+ * Body: { runName, description?, projectId?, results: [{ testCaseTitle, suitePath?, playwrightProject?, status?,
+ * duration?, errorMessage?, comment?, testCaseId?, priority? }] }. Add ?dryRun=true to see how results would be matched
+ * without recording anything.
  */
 router.post("/report", async (req, res) => {
   try {
@@ -124,15 +130,7 @@ router.post("/report", async (req, res) => {
         cleanText(body.description) ??
         `Automated test run from Playwright - ${new Date().toISOString()}`,
       dryRun: isTruthyParam(req.query.dryRun),
-      results: body.results.map(r => ({
-        title: r.testCaseTitle,
-        status: r.status,
-        durationMs: r.duration,
-        errorMessage: r.errorMessage,
-        comment: r.comment,
-        testCaseNumber: parseTestCaseReference(r.testCaseId),
-        priority: r.priority,
-      })),
+      results: playwrightToResults(body.results),
     });
     return res.json(ingestResponse(req, outcome));
   } catch (error) {

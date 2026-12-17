@@ -7,8 +7,18 @@
 //
 // Linking tests to existing cases, first match wins:
 //   test('checkout', { tag: '@TC-12' }, ...)  or  { annotation: { type: 'testCaseId', description: 'TC-12' } }
-//   a "TC-12" anywhere in the title, then a case with exactly the same title; otherwise a new case is created.
-import type { Reporter, TestCase, TestResult } from "@playwright/test/reporter";
+//   a "TC-12" anywhere in the test's own title, then a case with exactly the same title; otherwise a new case is created.
+// A test in describe blocks is titled with them, as Playwright prints it: "Login › works". A case named just "works"
+// (as earlier versions of this reporter created it) still matches, unless other tests in the run are titled "works" too.
+// Tests with the same title at the top level of different files share one case: give them a describe block or a tag.
+// A test that runs in several projects (browsers) is one case; each result notes its project when there are several.
+import type {
+  FullConfig,
+  Reporter,
+  Suite,
+  TestCase,
+  TestResult,
+} from "@playwright/test/reporter";
 
 const DEFAULT_URL = "http://localhost:3000";
 
@@ -35,12 +45,22 @@ function testCaseId(test: TestCase): string | undefined {
 }
 
 export default class QualityLoomReporter implements Reporter {
+  private suite?: Suite;
   // Keyed by test id: a retried test reports only its final attempt
   private results = new Map<string, object>();
 
+  onBegin(_config: FullConfig, suite: Suite) {
+    this.suite = suite;
+  }
+
   onTestEnd(test: TestCase, result: TestResult) {
+    // ["", project, file, ...describe blocks, title]
+    const [, project, , ...suitePath] = test.titlePath();
+    suitePath.pop();
     this.results.set(test.id, {
       testCaseTitle: test.title,
+      suitePath: suitePath.filter(Boolean),
+      playwrightProject: project || undefined,
       testCaseId: testCaseId(test),
       status: STATUS[result.status] ?? "not_run",
       duration: result.duration,
@@ -64,6 +84,17 @@ export default class QualityLoomReporter implements Reporter {
       console.log("[QualityLoom] No test results to upload");
       return;
     }
+    // In the order the tests are declared, not the order parallel workers finished them, so new cases are numbered
+    // the same way on every run
+    const order = new Map(
+      (this.suite?.allTests() ?? []).map((test, i) => [test.id, i])
+    );
+    const results = Array.from(this.results)
+      .sort(
+        ([a], [b]) =>
+          (order.get(a) ?? order.size) - (order.get(b) ?? order.size)
+      )
+      .map(([, result]) => result);
     const dryRun = ["true", "1", "yes"].includes(
       (process.env.QUALITYLOOM_DRY_RUN || "").toLowerCase()
     );
@@ -80,7 +111,7 @@ export default class QualityLoomReporter implements Reporter {
             runName:
               process.env.QUALITYLOOM_RUN_NAME ||
               `Automated Run - ${new Date().toISOString()}`,
-            results: Array.from(this.results.values()),
+            results,
           }),
         }
       );
