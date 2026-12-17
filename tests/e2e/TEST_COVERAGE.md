@@ -15,11 +15,14 @@ This document provides a complete overview of the e2e test coverage for QualityL
 |--------------|-------------|--------|----------------|-----------|
 | Home / health checks | 2 | ✅ Passing | App loads, `/health` OK, `/health/ready` reports the database | `home.spec.ts` |
 | Test Cases | 28 (1 skipped) | ✅ Passing | ~94% | `testcases.spec.ts` |
-| Test Runs | 43 (5 skipped) | ✅ Passing | ~95% | `testruns.spec.ts` |
+| Test Runs | 44 (5 skipped) | ✅ Passing | ~95% | `testruns.spec.ts` |
 | Authentication | 7 | ✅ Passing | Login, first-login password change, sign out | `auth.spec.ts` |
 | Admin Panel | 9 | ✅ Passing | Users, roles, temporary passwords | `admin.spec.ts` |
 | Reporter API tokens | 6 | ✅ Passing | Token auth on `/api/playwright/report`, create/revoke in Settings | `reporter.spec.ts` |
-| **Total** | **95** (89 run, 6 skipped) | ✅ | - | - |
+| Run reports (HTML export, public links) | 14 | ✅ Passing | HTML export, public `/share/runs/:token` links: create, replace, disable, expiry, cleanup, escaping, headers | `sharing.spec.ts` |
+| **Total** | **110** (104 run, 6 skipped) | ✅ | - | - |
+
+The HTML report renderer and the share-link helpers also have unit tests (`pnpm test`): `server/reports/runReport.test.ts` (escaping of every field, self-contained output, row order, totals, folder paths, file names, durations) and `server/reports/shareLinks.test.ts` (token shape, expiry, the `PUBLIC_SHARE_LINKS` switch).
 
 ---
 
@@ -80,6 +83,33 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 
 ---
 
+# Run Reports: HTML Export and Public Links - Test Coverage
+
+**Test File**: `tests/e2e/sharing.spec.ts` · **Page Objects**: `TestRunDetailPage.ts` (Export menu, Share dialog), `PublicReportPage.ts` (the public report)
+
+`beforeEach` creates a user and project and signs in; `afterEach` deletes the project with its runs, cases and links (`utils.deleteProjectData`). Each test seeds its own run "TR-7 Nightly" with one case per execution. Links are created through the Share dialog when that is the behavior under test, otherwise directly in the database (`utils.createReportShare`). "Without signing in" means a fresh browser context with no session cookie.
+
+| Test | Behavior verified |
+|------|-------------------|
+| should create a public link that opens the report without signing in | Share dialog creates a link ("Never expires"); it opens with `200` in a context without a session, showing the run title, totals and statuses |
+| should show error messages, comments and durations in the public report | Error message, comment and formatted duration appear in their rows |
+| should show HTML in test case titles as text | A title containing `<img ...>` is shown as text and creates no element |
+| should filter the public report by status | Status chips (CSS only, no scripts) show only failed rows, then all rows again |
+| should stop opening the report once the link is disabled | "Disable link" removes the link; its URL answers `404` |
+| should replace the link so that only the new one opens | "Create new link" returns a different URL; the old one answers `404`, the new one `200` |
+| should create a link that expires after the chosen period | "Expires in 7 days" stores an expiry 7 days ahead and the dialog shows it |
+| should not open an expired link | An expired link answers `404` with the "Report not available" page; the dialog marks it "Expired" |
+| should not open the link after its run is deleted | Deleting the run deletes its link; the URL answers `404` |
+| should not open the link after its project is deleted | Deleting the project makes its links answer `404` |
+| should answer unknown and malformed links with the same not-found page | Unknown and malformed tokens get identical `404` pages |
+| should serve the report with no-index, no-cache and a strict content security policy | `X-Robots-Tag`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, CSP `default-src 'none'`, no `<script>` |
+| should show in the Share dialog when the link was last viewed | "Not viewed yet" changes to "Last viewed …" after the link is opened |
+| should export the run as a self-contained HTML file | Export > HTML report downloads `TR-7_Nightly.html` containing the results and no scripts, stylesheets or remote resources |
+
+**Not covered by E2E**: `PUBLIC_SHARE_LINKS=false` (the suite starts one app with fixed settings; the switch is unit tested), the rate limit on `/share`, and the clipboard copy button.
+
+---
+
 # Test Runs Page - Complete Test Coverage
 
 **Last Updated**: November 2025  
@@ -92,7 +122,7 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 This document section provides complete coverage for the Test Runs feature (`/test-runs` and `/test-runs/:id`). All tests follow best practices: atomic, independent, use Page Object Model, and handle their own test data lifecycle.
 
 ### Current Status
-- **Total Tests**: 43 tests (38 run, 5 skipped)
+- **Total Tests**: 44 tests (39 run, 5 skipped)
 - **Pass Rate**: 100% ✅
 - **Execution Time**: ~90 seconds (estimated)
 - **Coverage Level**: ~95% of core functionality
@@ -209,7 +239,7 @@ Tests navigation between list and detail pages.
 
 ---
 
-### 5. **Test Execution Status Updates** (6 tests)
+### 5. **Test Execution Status Updates** (7 tests)
 Tests individual execution status management.
 
 #### ✅ Test: Display test executions with initial status
@@ -237,10 +267,16 @@ Tests individual execution status management.
 - **Test Data**: Creates 1 execution, updates to blocked
 
 #### ✅ Test: Update execution status to skipped
-- **Purpose**: Verify skipped/not_run status update
-- **Coverage**: Status change, statistics update
-- **Validation**: Not Run count updates correctly
-- **Test Data**: Creates 1 execution, changes status
+- **Purpose**: Verify the skipped status can be chosen in the status dropdown
+- **Coverage**: Status dropdown "Skipped" option, status badge
+- **Validation**: Status badge shows skipped
+- **Test Data**: Creates 1 execution, updates to skipped
+
+#### ✅ Test: Show an execution's error message and comment
+- **Purpose**: Verify results reported by automation are visible in the run page
+- **Coverage**: "Error details" toggle, duration column
+- **Validation**: Expanding the row shows the error message and the comment; the row shows the formatted duration ("2.5 s")
+- **Test Data**: Creates 1 failed execution with duration, error message and comment
 
 #### ✅ Test: Multiple status changes on same execution
 - **Purpose**: Verify status can be changed multiple times
@@ -350,11 +386,11 @@ Tests test run deletion workflow.
 ---
 
 ### 10. **Export to PDF** (2 tests)
-Tests PDF report generation.
+Tests PDF report generation (Export menu > PDF). The HTML export is covered in `sharing.spec.ts`.
 
 #### ✅ Test: Generate PDF report
 - **Purpose**: Verify PDF export functionality
-- **Coverage**: Export PDF button, file download trigger, toast
+- **Coverage**: Export menu PDF item, file download trigger, toast
 - **Validation**: Success toast "PDF exported successfully" appears
 - **Test Data**: Creates test run with passed execution
 
@@ -481,7 +517,8 @@ Each test follows strict data lifecycle:
 **Purpose**: Encapsulates Test Run detail page interactions
 
 **Key Locators**:
-- `backButton`, `exportPdfButton`, `viewGraphButton`, `editTestRunButton`: Header actions
+- `backButton`, `exportMenuButton`, `exportPdfButton`, `exportHtmlButton`, `shareButton`, `viewGraphButton`, `editTestRunButton`: Header actions
+- `shareDialog`, `shareUrlInput`, `shareStatusText`, `shareExpirySelect`, share action buttons: Share dialog
 - `totalCount`, `passedCount`, `failedCount`, `notRunCount`: Statistics cards
 - `executionsTable`, checkboxes, bulk action buttons: Execution management
 - `editDialogTitle`, edit form inputs: Edit dialog
@@ -501,7 +538,10 @@ Each test follows strict data lifecycle:
 - `openEditDialog()`: Open edit test run dialog
 - `fillEditForm()`: Update name/description
 - `saveEdit()`, `cancelEdit()`: Edit dialog actions
-- `exportPdf()`: Trigger PDF download
+- `exportPdf()`: Export menu > PDF
+- `exportHtml()`: Export menu > HTML report; returns the download
+- `toggleExecutionDetails()`, `getExecutionDetails()`: Error message / comment of an execution
+- `openShareDialog()`, `chooseShareExpiry()`, `createShareLink()`, `replaceShareLink()`, `disableShareLink()`: Public link management
 - `openGraphModal()`, `closeGraphModal()`: Graph modal management
 - `downloadChart()`: Download chart as PNG
 - `clickTestCaseLink()`: Navigate to test case
@@ -518,14 +558,13 @@ Each test follows strict data lifecycle:
 1. **UI Test Case Removal**: Deselecting test cases in edit modal is complex to test through UI automation
 2. **PDF Content Validation**: Tests verify download trigger but don't validate PDF content
 3. **Chart Image Validation**: Tests verify image download but don't validate visual correctness
-4. **Blocked/Skipped Statistics Cards**: Current implementation doesn't show separate cards for these statuses
+4. **Blocked/Skipped Statistics Cards**: The run page doesn't show separate cards for these statuses (the HTML report does)
 5. **Long Execution Lists**: Performance testing with 100+ executions not covered
 
 ### Potential Future Tests
 - Test run duplication functionality (if added)
 - Test run archiving/completion (if added)
 - Execution comments/notes editing (if field added)
-- Execution duration tracking (if implemented)
 - Test run comparison feature (if added)
 - Execution history/audit trail (if added)
 - Filter executions by status (if added)

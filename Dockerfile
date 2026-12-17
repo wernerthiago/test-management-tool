@@ -17,7 +17,9 @@ RUN pnpm build
 FROM node:22-alpine
 RUN corepack enable
 WORKDIR /app
-ENV NODE_ENV=production
+# The server renders the HTML run reports, which carry the same product name as the client
+ARG VITE_APP_TITLE=QualityLoom
+ENV NODE_ENV=production VITE_APP_TITLE=$VITE_APP_TITLE
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --prod
 COPY --from=builder /app/dist ./dist

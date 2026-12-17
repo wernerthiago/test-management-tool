@@ -549,14 +549,31 @@ test.describe('Test Runs - Complete Coverage', () => {
       
       await trDetailPage.goto(testRun.id);
       
-      // Change to passed first, then to skipped
-      await trDetailPage.updateExecutionStatus('1', 'Passed');
-      await page.waitForTimeout(500);
+      await trDetailPage.updateExecutionStatus('1', 'Skipped');
       
-      // Open dropdown again and select skipped (not available in dropdown, using Not Run as alternative)
-      await trDetailPage.updateExecutionStatus('1', 'Not Run');
-      
-      expect(await trDetailPage.getStatistic('notRun')).toBe('1');
+      await expect.poll(() => trDetailPage.getExecutionStatus('1')).toContain('skipped');
+    });
+
+    test('should show an execution\'s error message and comment', async ({ page }) => {
+      const trDetailPage = new TestRunDetailPage(page);
+      const testCase = await utils.createTestCase({ projectId: testProjectId, caseNumber: 1, title: 'Test Case', createdBy: testUserId });
+      const testRun = await utils.createTestRun({ projectId: testProjectId, runNumber: 1, name: 'Test Run', createdBy: testUserId });
+      await utils.createTestExecution({
+        testRunId: testRun.id,
+        testCaseId: testCase.id,
+        status: 'failed',
+        duration: 2500,
+        errorMessage: 'Error: locator.click: Timeout 5000ms exceeded',
+        comment: 'Flaky on CI',
+      });
+      await trDetailPage.goto(testRun.id);
+
+      await trDetailPage.toggleExecutionDetails('1');
+
+      const details = await trDetailPage.getExecutionDetails('1');
+      await expect(details).toContainText('Error: locator.click: Timeout 5000ms exceeded');
+      await expect(details).toContainText('Flaky on CI');
+      await expect(await trDetailPage.getExecutionRow('1')).toContainText('2.5 s');
     });
 
     test('should handle multiple status changes on same execution', async ({ page }) => {

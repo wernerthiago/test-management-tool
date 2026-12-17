@@ -1,9 +1,12 @@
-import { Page, Locator } from '@playwright/test';
+import { Page, Locator, Download } from '@playwright/test';
 
 export class TestRunDetailPage {
   readonly page: Page;
   readonly backButton: Locator;
+  readonly exportMenuButton: Locator;
   readonly exportPdfButton: Locator;
+  readonly exportHtmlButton: Locator;
+  readonly shareButton: Locator;
   readonly viewGraphButton: Locator;
   readonly editTestRunButton: Locator;
   
@@ -36,12 +39,26 @@ export class TestRunDetailPage {
   readonly downloadChartButton: Locator;
   readonly closeGraphButton: Locator;
 
+  // Share dialog
+  readonly shareDialog: Locator;
+  readonly shareUrlInput: Locator;
+  readonly shareStatusText: Locator;
+  readonly shareNoneText: Locator;
+  readonly shareExpirySelect: Locator;
+  readonly shareCreateButton: Locator;
+  readonly shareReplaceButton: Locator;
+  readonly shareRevokeButton: Locator;
+  readonly shareConfirmButton: Locator;
+
   constructor(page: Page) {
     this.page = page;
     
     // Header buttons
     this.backButton = page.getByRole('button', { name: 'Back' });
-    this.exportPdfButton = page.getByRole('button', { name: 'Export PDF' });
+    this.exportMenuButton = page.getByTestId('run-export');
+    this.exportPdfButton = page.getByTestId('run-export-pdf');
+    this.exportHtmlButton = page.getByTestId('run-export-html');
+    this.shareButton = page.getByTestId('run-share');
     this.viewGraphButton = page.getByRole('button', { name: 'View Graph' });
     this.editTestRunButton = page.getByRole('button', { name: 'Edit Test Run' });
     
@@ -75,6 +92,17 @@ export class TestRunDetailPage {
     this.graphModalTitle = page.getByText('Test Run Results');
     this.downloadChartButton = page.getByRole('button').filter({ hasText: '' }).nth(1); // Download icon button
     this.closeGraphButton = page.getByRole('button').filter({ hasText: '' }).last(); // Close X button
+
+    // Share dialog
+    this.shareDialog = page.getByTestId('share-dialog');
+    this.shareUrlInput = page.getByTestId('share-url');
+    this.shareStatusText = page.getByTestId('share-status');
+    this.shareNoneText = page.getByTestId('share-none');
+    this.shareExpirySelect = page.getByTestId('share-expiry');
+    this.shareCreateButton = page.getByTestId('share-create');
+    this.shareReplaceButton = page.getByTestId('share-replace');
+    this.shareRevokeButton = page.getByTestId('share-revoke');
+    this.shareConfirmButton = page.getByTestId('share-confirm');
   }
 
   async goto(testRunId: string) {
@@ -103,7 +131,7 @@ export class TestRunDetailPage {
     return this.page.getByRole('row', { name: new RegExp(`TC-${testCaseNumber}`) });
   }
 
-  async updateExecutionStatus(testCaseNumber: string, status: 'Passed' | 'Failed' | 'Blocked' | 'Not Run') {
+  async updateExecutionStatus(testCaseNumber: string, status: 'Passed' | 'Failed' | 'Blocked' | 'Skipped' | 'Not Run') {
     const row = await this.getExecutionRow(testCaseNumber);
     const statusDropdown = row.getByRole('combobox');
     await statusDropdown.click();
@@ -195,8 +223,63 @@ export class TestRunDetailPage {
   }
 
   async exportPdf() {
+    await this.exportMenuButton.click();
     await this.exportPdfButton.click();
     await this.page.waitForTimeout(500); // Wait for download trigger
+  }
+
+  /** Export > HTML report; resolves with the downloaded file. */
+  async exportHtml(): Promise<Download> {
+    await this.exportMenuButton.click();
+    const [download] = await Promise.all([this.page.waitForEvent('download'), this.exportHtmlButton.click()]);
+    return download;
+  }
+
+  /** Expands an execution's error/comment details in the executions table. */
+  async toggleExecutionDetails(testCaseNumber: string) {
+    const row = await this.getExecutionRow(testCaseNumber);
+    await row.getByTestId('execution-details-toggle').click();
+  }
+
+  async getExecutionDetails(testCaseNumber: string): Promise<Locator> {
+    const row = await this.getExecutionRow(testCaseNumber);
+    return row.getByTestId('execution-details');
+  }
+
+  async openShareDialog() {
+    await this.shareButton.click();
+    await this.shareDialog.waitFor({ state: 'visible' });
+  }
+
+  async chooseShareExpiry(option: 'Never expires' | 'Expires in 7 days' | 'Expires in 30 days' | 'Expires in 90 days') {
+    await this.shareExpirySelect.click();
+    await this.page.getByRole('option', { name: option }).click();
+  }
+
+  /** Creates the run's first public link from the open Share dialog and returns its URL. */
+  async createShareLink(expiry?: Parameters<TestRunDetailPage['chooseShareExpiry']>[0]): Promise<string> {
+    if (expiry) await this.chooseShareExpiry(expiry);
+    await this.shareCreateButton.click();
+    await this.shareUrlInput.waitFor({ state: 'visible' });
+    return this.shareUrlInput.inputValue();
+  }
+
+  /** Replaces the current link with a new one (the old URL stops working) and returns the new URL. */
+  async replaceShareLink(): Promise<string> {
+    const oldUrl = await this.shareUrlInput.inputValue();
+    await this.shareReplaceButton.click();
+    await this.shareConfirmButton.click();
+    await this.page.waitForFunction(
+      ([selector, previous]) => (document.querySelector(selector) as HTMLInputElement | null)?.value !== previous,
+      ['[data-testid="share-url"]', oldUrl] as const
+    );
+    return this.shareUrlInput.inputValue();
+  }
+
+  async disableShareLink() {
+    await this.shareRevokeButton.click();
+    await this.shareConfirmButton.click();
+    await this.shareNoneText.waitFor({ state: 'visible' });
   }
 
   async openGraphModal() {

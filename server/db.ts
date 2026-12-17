@@ -1,4 +1,4 @@
-import { eq, desc, and, sql } from "drizzle-orm";
+import { eq, desc, and, asc, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { nanoid } from "nanoid";
 import {
@@ -26,6 +26,8 @@ import {
   InsertTestCaseAuditLog,
   apiTokens,
   InsertApiToken,
+  reportShares,
+  InsertReportShare,
 } from "../drizzle/schema";
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -97,8 +99,9 @@ export async function deleteProject(id: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await db.delete(projects).where(eq(projects.id, id));
-  // A deleted project's reporter tokens must stop working
+  // A deleted project's reporter tokens and public report links must stop working
   await db.delete(apiTokens).where(eq(apiTokens.projectId, id));
+  await db.delete(reportShares).where(eq(reportShares.projectId, id));
 }
 
 // ===== Folders =====
@@ -297,6 +300,8 @@ export async function deleteTestRun(id: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await db.delete(testRuns).where(eq(testRuns.id, id));
+  // Its public report link must stop working
+  await db.delete(reportShares).where(eq(reportShares.testRunId, id));
 }
 
 // ===== Test Executions =====
@@ -322,11 +327,42 @@ export async function getTestExecutionsByRun(testRunId: string) {
       executedAt: testExecutions.executedAt,
       duration: testExecutions.duration,
       comment: testExecutions.comment,
+      errorMessage: testExecutions.errorMessage,
     })
     .from(testExecutions)
     .leftJoin(testCases, eq(testExecutions.testCaseId, testCases.id))
     .where(eq(testExecutions.testRunId, testRunId));
   return results;
+}
+
+/**
+ * Everything the HTML report of a run shows. Null when the run or its project no longer exists
+ * (deleting a project leaves its runs behind, and those must not be reachable through a report link).
+ */
+export async function getRunReportData(testRunId: string) {
+  const db = await getDb();
+  if (!db) return null;
+  const run = await getTestRunById(testRunId);
+  if (!run) return null;
+  const project = await getProjectById(run.projectId);
+  if (!project) return null;
+  const executions = await db
+    .select({
+      testCaseNumber: testCases.testCaseNumber,
+      title: testCases.title,
+      folderId: testCases.folderId,
+      status: testExecutions.status,
+      executedAt: testExecutions.executedAt,
+      duration: testExecutions.duration,
+      comment: testExecutions.comment,
+      errorMessage: testExecutions.errorMessage,
+    })
+    .from(testExecutions)
+    .leftJoin(testCases, eq(testExecutions.testCaseId, testCases.id))
+    .where(eq(testExecutions.testRunId, testRunId))
+    .orderBy(asc(testCases.testCaseNumber));
+  const projectFolders = await getFoldersByProject(run.projectId);
+  return { project, run, executions, folders: projectFolders };
 }
 
 export async function getTestExecutionsByTestCase(testCaseId: string) {
@@ -500,4 +536,59 @@ export async function deleteApiToken(id: string, projectId: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await db.delete(apiTokens).where(and(eq(apiTokens.id, id), eq(apiTokens.projectId, projectId)));
+}
+
+// ==================== Public report links ====================
+
+export async function getReportShareByRun(testRunId: string) {
+  const db = await getDb();
+  if (!db) return null;
+  const [share] = await db.select().from(reportShares).where(eq(reportShares.testRunId, testRunId)).limit(1);
+  return share || null;
+}
+
+export async function getReportShareByToken(token: string) {
+  const db = await getDb();
+  if (!db) return null;
+  const [share] = await db.select().from(reportShares).where(eq(reportShares.token, token)).limit(1);
+  return share || null;
+}
+
+/** Creates the run's link, or replaces the existing one (its old URL stops working). */
+export async function upsertReportShare(share: InsertReportShare) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db
+    .insert(reportShares)
+    .values(share)
+    .onDuplicateKeyUpdate({
+      set: {
+        token: share.token,
+        createdBy: share.createdBy,
+        createdAt: new Date(),
+        expiresAt: share.expiresAt ?? null,
+        lastViewedAt: null,
+      },
+    });
+}
+
+export async function deleteReportShareByRun(testRunId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(reportShares).where(eq(reportShares.testRunId, testRunId));
+}
+
+/** Records a view; at most one write a minute per link, so a busy link does not turn every view into a write. */
+export async function touchReportShare(id: string) {
+  const db = await getDb();
+  if (!db) return;
+  await db
+    .update(reportShares)
+    .set({ lastViewedAt: new Date() })
+    .where(
+      and(
+        eq(reportShares.id, id),
+        sql`(${reportShares.lastViewedAt} IS NULL OR ${reportShares.lastViewedAt} < NOW() - INTERVAL 1 MINUTE)`
+      )
+    );
 }

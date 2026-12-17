@@ -133,7 +133,7 @@ export async function clearAllTables() {
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
   const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
-  const tables = ['testExecutions','testRuns','testCaseCustomFieldValues','gherkinScenarios','testSteps','testCases','folders','projects','users','customFields'];
+  const tables = ['reportShares','testExecutions','testRuns','testCaseCustomFieldValues','gherkinScenarios','testSteps','testCases','folders','projects','users','customFields'];
   for (const t of tables) {
     try { await conn.query(`DELETE FROM ${t}`); } catch (e) { /* ignore */ }
   }
@@ -215,6 +215,9 @@ export async function createTestExecution({
   status,
   executedBy,
   executedAt,
+  duration,
+  comment,
+  errorMessage,
 }: {
   id?: string;
   testRunId: string;
@@ -222,6 +225,9 @@ export async function createTestExecution({
   status?: 'not_run' | 'passed' | 'failed' | 'blocked' | 'skipped';
   executedBy?: string;
   executedAt?: Date;
+  duration?: number;
+  comment?: string;
+  errorMessage?: string;
 }) {
   const cfg = await resolveConnectionConfig();
   const user = cfg.user ?? 'root';
@@ -232,8 +238,8 @@ export async function createTestExecution({
   const execStatus = status ?? 'not_run';
   
   await conn.query(
-    'INSERT INTO testExecutions (id, testRunId, testCaseId, status, executedBy, executedAt) VALUES (?, ?, ?, ?, ?, ?)',
-    [executionId, testRunId, testCaseId, execStatus, executedBy ?? null, executedAt ?? null]
+    'INSERT INTO testExecutions (id, testRunId, testCaseId, status, executedBy, executedAt, duration, comment, errorMessage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [executionId, testRunId, testCaseId, execStatus, executedBy ?? null, executedAt ?? null, duration ?? null, comment ?? null, errorMessage ?? null]
   );
   
   await conn.end();
@@ -305,9 +311,26 @@ export async function deleteProjectData(projectId: string) {
   const conn = await connect();
   await conn.query('DELETE e FROM testExecutions e JOIN testRuns r ON e.testRunId = r.id WHERE r.projectId = ?', [projectId]);
   await conn.query('DELETE v FROM testCaseCustomFieldValues v JOIN testCases c ON v.testCaseId = c.id WHERE c.projectId = ?', [projectId]);
-  for (const table of ['testRuns', 'testCases', 'customFields', 'folders', 'apiTokens']) {
+  for (const table of ['testRuns', 'testCases', 'customFields', 'folders', 'apiTokens', 'reportShares']) {
     await conn.query(`DELETE FROM ${table} WHERE projectId = ?`, [projectId]);
   }
   await conn.query('DELETE FROM projects WHERE id = ?', [projectId]);
   await conn.end();
+}
+
+/** Inserts a public report link for a run (as the Share dialog would) and returns its path, e.g. /share/runs/qls_... */
+export async function createReportShare({ testRunId, projectId, expiresAt }: { testRunId: string; projectId: string; expiresAt?: Date }) {
+  const crypto = await import('crypto');
+  const token = 'qls_' + crypto.randomBytes(32).toString('base64url');
+  const conn = await connect();
+  await conn.query('INSERT INTO reportShares (id, testRunId, projectId, token, createdBy, expiresAt) VALUES (?, ?, ?, ?, ?, ?)', [nanoid(), testRunId, projectId, token, 'e2e', expiresAt ?? null]);
+  await conn.end();
+  return `/share/runs/${token}`;
+}
+
+export async function getReportShareByRun(testRunId: string) {
+  const conn = await connect();
+  const [rows] = await conn.query('SELECT token, expiresAt, lastViewedAt FROM reportShares WHERE testRunId = ?', [testRunId]);
+  await conn.end();
+  return (rows as Array<{ token: string; expiresAt: Date | null; lastViewedAt: Date | null }>)[0] ?? null;
 }

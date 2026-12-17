@@ -8,6 +8,7 @@ import * as db from "./db";
 import { TRPCError } from "@trpc/server";
 import { comparePassword, hashPassword, validatePasswordStrength } from "./utils/password";
 import { apiTokenDisplayPrefix, generateApiToken, hashApiToken } from "./utils/apiToken";
+import { generateShareToken, publicShareLinksEnabled, renderRunReportById, toShareInfo } from "./reports/shareLinks";
 
 const roleSchema = z.enum(["admin", "user"]);
 const temporaryPasswordSchema = z.string().min(8, "Temporary password must be at least 8 characters");
@@ -818,6 +819,17 @@ export const appRouter = router({
         return { success: true };
       }),
 
+    /** The run's self-contained HTML report, for the "Export HTML" download. */
+    reportHtml: protectedProcedure
+      .input(z.object({ id: z.string() }))
+      .query(async ({ input }) => {
+        const report = await renderRunReportById(input.id);
+        if (!report) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Test run not found" });
+        }
+        return report;
+      }),
+
     complete: protectedProcedure
       .input(z.object({ id: z.string() }))
       .mutation(async ({ input }) => {
@@ -830,6 +842,54 @@ export const appRouter = router({
       .mutation(async ({ input }) => {
         await db.deleteTestRun(input.id);
         return { success: true };
+      }),
+  }),
+
+  /** Public, read-only links to a run's HTML report (one per run). */
+  reportShares: router({
+    get: protectedProcedure
+      .input(z.object({ testRunId: z.string() }))
+      .query(async ({ input }) => {
+        const share = await db.getReportShareByRun(input.testRunId);
+        return { enabled: publicShareLinksEnabled(), share: share ? toShareInfo(share) : null };
+      }),
+
+    /** Creates the run's link, or replaces it: the previous URL stops working. */
+    create: protectedProcedure
+      .input(
+        z.object({
+          testRunId: z.string(),
+          expiresInDays: z.number().int().min(1).max(365).nullable(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        if (!publicShareLinksEnabled()) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Public report links are turned off on this server" });
+        }
+        const run = await db.getTestRunById(input.testRunId);
+        if (!run || !(await db.getProjectById(run.projectId))) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Test run not found" });
+        }
+        await db.upsertReportShare({
+          id: nanoid(),
+          testRunId: run.id,
+          projectId: run.projectId,
+          token: generateShareToken(),
+          createdBy: ctx.user.id,
+          expiresAt: input.expiresInDays ? new Date(Date.now() + input.expiresInDays * 24 * 60 * 60 * 1000) : null,
+        });
+        const share = await db.getReportShareByRun(run.id);
+        if (!share) {
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Could not create the link" });
+        }
+        return toShareInfo(share);
+      }),
+
+    revoke: protectedProcedure
+      .input(z.object({ testRunId: z.string() }))
+      .mutation(async ({ input }) => {
+        await db.deleteReportShareByRun(input.testRunId);
+        return { success: true } as const;
       }),
   }),
 
