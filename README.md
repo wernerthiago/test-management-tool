@@ -53,12 +53,13 @@ A modern, full-stack test management platform built with React, TypeScript, Node
 - Project-specific custom fields
 - Full CRUD operations for custom fields
 
-**Playwright Integration**
-- Automatic test result reporting from Playwright
-- **TC-# identifier detection** - Link Playwright tests to existing test cases
+**Automation Integrations (Playwright and Maestro)**
+- Automatic test result reporting from Playwright (a reporter) and Maestro (its JUnit report, uploaded from CI)
+- **TC-# linking** - Link tests and flows to existing test cases by tag, annotation, flow property or title
 - Auto-create test cases for new tests
 - Execution tracking with duration and error messages
-- RESTful API endpoint for reporter integration
+- Dry runs that show how results would be matched without recording anything
+- Sample suites to try both integrations against any instance (`pnpm test:reporters`)
 
 **User Management**
 - Password login (email or username) at `/login`; no external identity provider
@@ -236,60 +237,18 @@ For detailed local setup instructions, see **[LOCAL_SETUP.md](LOCAL_SETUP.md)**.
 5. Click **Create Folder**
 6. When creating test cases, assign them to folders for better organization
 
-## 🔌 Playwright Reporter Integration
+## 🔌 Automation Integrations
 
-Automatically send test results from Playwright to QualityLoom.
+Send automated test results to QualityLoom from **Playwright** or **Maestro**. Each upload becomes one test run.
+Both use a per-project API token: in QualityLoom open the project, go to **Settings** > **Automation** and click **New token**. Copy it (it is shown only once) and store it as a CI secret named `QUALITYLOOM_TOKEN`. The token decides which project the results go to; create one per pipeline so each can be revoked on its own.
 
-### Setup Instructions
+Results are linked to existing test cases in this order: an explicit reference (a Playwright tag or annotation, a Maestro `testCaseId` property or `junitId`), a `TC-<n>` in the title, then a case with exactly the same title. Anything else creates a new automated test case. A reference to a case that does not exist falls back to the title and is reported as a warning.
 
-1. **Create an API token:** in QualityLoom open the project, go to **Settings** > **Playwright Reporter** and click **New token**. Copy it (it is shown only once) and store it as a CI secret named `QUALITYLOOM_TOKEN`. The token decides which project the results go to; create one per pipeline so each can be revoked on its own.
+### Playwright
 
-2. **Add the reporter** as `qualityloom-reporter.ts` in your Playwright project (the Settings tab shows the same code with your QualityLoom URL filled in):
+1. **Add the reporter:** save [`integrations/playwright/qualityloom-reporter.ts`](integrations/playwright/qualityloom-reporter.ts) as `qualityloom-reporter.ts` in your Playwright project. The **Settings** > **Automation** tab shows the same file with your QualityLoom address filled in, and offers it for download.
 
-   ```typescript
-   // Env: QUALITYLOOM_TOKEN (required), QUALITYLOOM_URL (your QualityLoom address)
-   import type { Reporter, TestCase, TestResult } from '@playwright/test/reporter';
-
-   const STATUS: Record<string, string> = {
-     passed: 'passed', failed: 'failed', timedOut: 'failed',
-     skipped: 'skipped', interrupted: 'not_run',
-   };
-   const ANSI = /\u001b\[[0-9;]*m/g;
-
-   export default class QualityLoomReporter implements Reporter {
-     // Keyed by test id: a retried test reports only its final attempt
-     private results = new Map<string, object>();
-
-     onTestEnd(test: TestCase, result: TestResult) {
-       this.results.set(test.id, {
-         testCaseTitle: test.title, // put "TC-<n>" in the title to link an existing case
-         status: STATUS[result.status] ?? 'not_run',
-         duration: result.duration,
-         errorMessage: result.error?.message?.replace(ANSI, ''),
-       });
-     }
-
-     async onEnd() {
-       const url = process.env.QUALITYLOOM_URL || 'http://localhost:3000';
-       const token = process.env.QUALITYLOOM_TOKEN;
-       if (!token) {
-         console.error('[QualityLoom] QUALITYLOOM_TOKEN is not set; results not uploaded');
-         return;
-       }
-       const res = await fetch(`${url}/api/playwright/report`, {
-         method: 'POST',
-         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-         body: JSON.stringify({
-           runName: `Automated Run - ${new Date().toISOString()}`,
-           results: [...this.results.values()],
-         }),
-       });
-       console.log(`[QualityLoom] ${res.status}`, await res.json());
-     }
-   }
-   ```
-
-3. **Configure Playwright** in `playwright.config.ts`:
+2. **Configure Playwright** in `playwright.config.ts`:
 
    ```typescript
    import { defineConfig } from '@playwright/test';
@@ -302,21 +261,71 @@ Automatically send test results from Playwright to QualityLoom.
    });
    ```
 
-4. **Link to existing test cases (optional):** include the **TC-#** identifier in the test title. Tests without one are matched by exact title, and a new automated test case is created when nothing matches.
+3. **Link to existing test cases (optional):** tag the test with its **TC-#**, add a `testCaseId` annotation, or put the TC-# in the title.
 
    ```typescript
-   test('TC-5 should login successfully', async ({ page }) => {
+   test('should login successfully', { tag: '@TC-5' }, async ({ page }) => {
      // Linked to the existing TC-5
    });
    ```
 
-5. **Run your tests** with the secret available:
+4. **Run your tests** with the secret available:
 
    ```bash
    QUALITYLOOM_URL=https://qualityloom.example.internal QUALITYLOOM_TOKEN=qlt_... npx playwright test
    ```
 
-   Each run appears under **Test Runs**, and the token's "Last used" time updates in Settings.
+   The reporter prints `[QualityLoom] Recorded 12 results as TR-7: <link>`. Set `QUALITYLOOM_RUN_NAME` to name the run (e.g. after the commit). To check a new setup without recording anything, run once with `QUALITYLOOM_DRY_RUN=true`: the reporter prints which case each test would be linked to.
+
+### Maestro
+
+Maestro writes a JUnit report (`maestro test --format junit --output report.xml`); CI uploads that file to `POST /api/maestro/report`.
+
+1. **Name your flows**, and optionally link them to existing cases with a `testCaseId` property (or `junitId: TC-12`). A `priority` property is used when a case has to be created:
+
+   ```yaml
+   # .maestro/checkout.yaml
+   appId: com.example.shop
+   name: Checkout with saved card
+   properties:
+     testCaseId: TC-12
+     priority: high
+   ---
+   - launchApp
+   ```
+
+2. **Upload the report after the flows ran**, also when they failed (`maestro test` exits with an error when a flow fails). [`integrations/maestro/github-actions.yml`](integrations/maestro/github-actions.yml) is a complete GitHub Actions example; the upload itself is:
+
+   ```bash
+   curl --fail-with-body -sS -X POST "$QUALITYLOOM_URL/api/maestro/report?runName=Nightly%20build" \
+     -H "Authorization: Bearer $QUALITYLOOM_TOKEN" \
+     -H "Content-Type: application/xml" \
+     --data-binary @report.xml
+   ```
+
+| Maestro | QualityLoom |
+|---|---|
+| `SUCCESS` | passed |
+| `WARNING` | passed, with the warning as a comment |
+| `ERROR` (the `<failure>` text) | failed, with the failure as the error message |
+| `CANCELED`, `STOPPED` | not run |
+| `time` (seconds) | duration |
+| several devices in one report | one run; each result's comment names its device |
+
+Reports from other JUnit producers are read too: `<failure>` and `<error>` become failed, `<skipped>` becomes skipped.
+
+### Trying the integrations
+
+`pnpm test:reporters` sends sample results through the same code your pipeline runs: it runs a small Playwright suite ([`tests/reporters/playwright`](tests/reporters/playwright): passing, failing, retried, timed-out and skipped tests) with the reporter above, and uploads a sample Maestro report ([`tests/reporters/maestro/report.xml`](tests/reporters/maestro/report.xml)). Use a token of a scratch project, since the samples link to TC-1 to TC-3 when they exist:
+
+```bash
+QUALITYLOOM_URL=http://localhost:3000 QUALITYLOOM_TOKEN=qlt_... pnpm test:reporters
+pnpm test:reporters --playwright             # only the Playwright sample
+pnpm test:reporters --maestro my-report.xml  # upload your own Maestro report
+pnpm test:reporters --dry-run                # show the matches, record nothing
+```
+
+It exits with an error if an upload fails. The E2E suite runs the same samples ([`tests/e2e/reporter.spec.ts`](tests/e2e/reporter.spec.ts), [`tests/e2e/maestro.spec.ts`](tests/e2e/maestro.spec.ts)), including the GitHub Actions upload step exactly as written.
 
 ## 🗄 Database Schema
 
@@ -350,7 +359,9 @@ pnpm db:push   # drizzle-kit generate + drizzle-kit migrate
 ### Running Tests
 
 ```bash
-pnpm test
+pnpm test             # unit tests (no database needed)
+pnpm test:e2e         # end-to-end tests, see tests/README.md
+pnpm test:reporters   # send sample Playwright and Maestro results to a running instance
 ```
 
 ### Code Quality
@@ -400,6 +411,7 @@ Full operator guide (configuration, scaling, health checks, upgrades, backups, r
 - SQL injection prevention (Drizzle ORM)
 - Public report links use 256-bit random tokens; the page has no scripts, a strict Content Security Policy, `noindex` and `no-store`, and can be turned off server-wide with `PUBLIC_SHARE_LINKS=false`
 - Input validation with Zod
+- Uploaded XML (Maestro) is parsed without DTD or entity support; reports with a DOCTYPE are refused
 
 ## 📊 API Documentation
 
@@ -423,7 +435,9 @@ Login itself is a REST endpoint: `POST /api/auth/login`.
 
 Public report links are served at `GET /share/runs/<token>`: a server-rendered HTML page, no login, `404` for unknown, disabled or expired links.
 
-### Playwright Reporter Endpoint
+### Automation Endpoints
+
+Both take a project API token (`Authorization: Bearer qlt_...`) and accept `?dryRun=true`, which answers with how each result would be matched (`results`, `warnings`, `createdTestCases`) and records nothing.
 
 ```
 POST /api/playwright/report
@@ -432,16 +446,28 @@ Content-Type: application/json
 
 {
   "runName": "string",
+  "description": "string (optional)",
   "projectId": "string (optional; must match the token's project)",
   "results": [
     {
       "testCaseTitle": "string (can include TC-# identifier)",
-      "status": "passed" | "failed" | "blocked" | "skipped" | "not_run",
+      "status": "passed" | "failed" | "blocked" | "skipped" | "not_run" (also Playwright's "timedOut", "interrupted"),
       "duration": "number (optional, in ms)",
-      "errorMessage": "string (optional)"
+      "errorMessage": "string (optional)",
+      "comment": "string (optional)",
+      "testCaseId": "TC-12 (optional; links to that case)",
+      "priority": "low" | "medium" | "high" | "critical" (optional; for a case that gets created)
     }
   ]
 }
+```
+
+```
+POST /api/maestro/report?runName=...&description=...&projectId=...
+Authorization: Bearer <project API token>
+Content-Type: application/xml
+
+<JUnit XML written by maestro test --format junit>
 ```
 
 **Response:**
@@ -449,11 +475,15 @@ Content-Type: application/json
 {
   "success": true,
   "runId": "string",
-  "executionCount": "number"
+  "runNumber": 7,
+  "runUrl": "https://qualityloom.example/test-runs/<runId>",
+  "executionCount": 12,
+  "createdTestCases": 2,
+  "warnings": []
 }
 ```
 
-Errors: `401` missing or invalid token (including revoked tokens), `403` the token belongs to another project or its project was deleted, `400` missing `runName` or `results`.
+Errors: `401` missing or invalid token (including revoked tokens), `403` the token belongs to another project or its project was deleted, `400` an invalid report (the message says what is wrong; nothing is recorded), `415` (Maestro) the body was not sent as XML, `503` another upload to the same project held the numbering lock for over a minute (retry). At most 10,000 results per upload; error messages and comments longer than 16,000 characters are cut.
 
 ## 🤝 Contributing
 
@@ -486,6 +516,7 @@ For issues, questions, or contributions:
 - ✅ Custom fields system
 - ✅ CSV bulk import
 - ✅ Playwright reporter integration with TC-# detection
+- ✅ Maestro results upload (JUnit)
 - ✅ Analytics page with customizable widgets
 - ✅ PDF export for test runs
 - ✅ HTML run reports with public share links

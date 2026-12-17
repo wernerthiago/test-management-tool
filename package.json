@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
+    "test:reporters": "tsx tests/reporters/send-samples.ts",
     "db:push": "drizzle-kit generate && drizzle-kit migrate"
   },
   "dependencies": {
@@ -56,6 +57,7 @@
     "embla-carousel-react": "^8.6.0",
     "express": "^4.21.2",
     "express-rate-limit": "^8.1.0",
+    "fast-xml-parser": "^5.12.1",
     "input-otp": "^1.4.2",
     "jose": "6.1.0",
     "jspdf": "^3.0.3",

@@ -27,6 +27,7 @@ const STATUS_LABELS: Record<ReportStatus, string> = {
 /** Runs created by an automation endpoint carry its name in createdBy; anything else was created by a person. */
 const AUTOMATION_SOURCES: Record<string, string> = {
   "playwright-reporter": "Playwright",
+  "maestro-reporter": "Maestro",
 };
 
 /** Longest error message or comment shown in full; the rest is cut so one huge stack trace cannot bloat the page. */
