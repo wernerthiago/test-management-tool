@@ -15,6 +15,7 @@ This document provides a complete overview of the e2e test coverage for QualityL
 |--------------|-------------|--------|----------------|-----------|
 | Home / health checks | 2 | ✅ Passing | App loads, `/health` OK, `/health/ready` reports the database | `home.spec.ts` |
 | Projects | 2 | ✅ Passing | Project deletion removes everything in the project, and nothing else | `projects.spec.ts` |
+| Teams | 8 | ✅ Passing | Create, rename, add a project, move projects between teams and out of them, delete only a team without projects | `teams.spec.ts` |
 | Settings: folders and custom fields | 6 | ✅ Passing | Deleting a folder moves its test cases and subfolders to its parent or the root; deleting a custom field deletes its values | `settings.spec.ts` |
 | Test Cases | 29 (1 skipped) | ✅ Passing | ~94% | `testcases.spec.ts` |
 | Test Runs | 45 (5 skipped) | ✅ Passing | ~95% | `testruns.spec.ts` |
@@ -23,7 +24,7 @@ This document provides a complete overview of the e2e test coverage for QualityL
 | Playwright reporter | 11 | ✅ Passing | Token auth on `/api/playwright/report`, create/revoke in Settings, validation, dry run, real browser tests run by `playwright test` through the reporter and checked on the run page, reporter download | `reporter.spec.ts` |
 | Maestro results | 10 | ✅ Passing | `/api/maestro/report`: real flows run by `maestro test` and uploaded by the documented CI step, checked on the run page; a device report; status mapping and linking, token, content type, malformed XML and DOCTYPE rejection, dry run, simultaneous uploads, Settings | `maestro.spec.ts` |
 | Run reports (HTML export, public links) | 14 | ✅ Passing | HTML export, public `/share/runs/:token` links: create, replace, disable, expiry, cleanup, escaping, headers | `sharing.spec.ts` |
-| **Total** | **135** (129 run, 6 skipped) | ✅ | - | - |
+| **Total** | **143** (137 run, 6 skipped) | ✅ | - | - |
 
 The HTML report renderer and the share-link helpers also have unit tests (`pnpm test`): `server/reports/runReport.test.ts` (escaping of every field, self-contained output, row order, totals, folder paths, file names, durations) and `server/reports/shareLinks.test.ts` (token shape, expiry, the `PUBLIC_SHARE_LINKS` switch).
 
@@ -124,12 +125,31 @@ The real run test runs `maestro test --headless --format junit` on the web flows
 
 `beforeEach` creates a user and a project, fills the project with `utils.seedProjectContent` (one row in every table that belongs to a project: folder, custom field, reporter token, a test case with a step, Gherkin scenario, custom field value and audit log entry, and a test run with an execution of it and a public report link) and signs in; `afterEach` deletes the projects (`utils.deleteProjectData`) and the user. Projects are deleted through the trash button on the project card.
 
-Database checks use `utils.countOwnedRows('project' | 'testCase' | 'testRun' | 'folder' | 'customField', id)`, which counts the rows that point at that id in each table directly, not through a join, so rows a delete left behind are counted. `utils.ownedRowCounts(kind, n)` is the expected result with `n` rows in every table.
+Database checks use `utils.countOwnedRows('project' | 'testCase' | 'testRun' | 'folder' | 'customField' | 'team', id)`, which counts the rows that point at that id in each table directly, not through a join, so rows a delete left behind are counted. `utils.ownedRowCounts(kind, n)` is the expected result with `n` rows in every table.
 
 | Test | Behavior verified |
 |------|-------------------|
 | should delete the project with its test cases, test runs, executions and settings | Success toast, the card disappears, and no row of the project, its test case (steps, scenario, field values, audit log, executions) or its test run (executions, report link) is left |
 | should leave the data of other projects untouched | After deleting one project, a second seeded project still has one row in every table |
+
+---
+
+# Teams - Test Coverage
+
+**Test File**: `tests/e2e/teams.spec.ts` · **Page Object**: `ProjectSelectionPage.ts` (`teamSection(name)`, `noTeamSection`, `createTeam`, `editTeam`, `addProjectToTeam`, `moveProject`, `openDeleteTeam`, team toasts)
+
+Teams group projects on the landing page; they grant no permissions. Each test creates a user and signs in; teams and projects it needs are inserted directly (`utils.createTestTeam`, `utils.createTestProject({ teamId })`) with unique names, because the landing page lists the teams and projects of every test running in parallel. `afterEach` deletes the test's projects (`utils.deleteProjectData`), teams (`utils.deleteTeamById`; teams created through the UI are found by name) and the user.
+
+| Test | Behavior verified |
+|------|-------------------|
+| should create a team | "Create Team" adds a section with the description and "0 projects"; the row records the creator |
+| should create a project in a team | The team's "Add project" button creates the project in that team (`teamId` set), opens it, and the landing page lists it in the team's section |
+| should move a project to another team | "Move to another team" moves the card to the other team's section and updates `teamId` |
+| should move a project out of its team | Choosing "No team" lists the project under "No team" and clears `teamId` |
+| should rename a team | Editing a team changes its name and description on the page and in the database |
+| should delete a team that has no projects | Confirming the delete removes the section and the row |
+| should not offer to delete a team that still has projects | The delete dialog explains that the team still has projects and has no delete button; the team and its project are unchanged |
+| should refuse to delete a team that got a project after the page loaded | A project added by someone else after the page loaded (the page still shows the team empty): the server refuses the delete with an error toast, the page then shows the project, and the team is kept |
 
 ---
 

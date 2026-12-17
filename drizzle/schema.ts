@@ -19,9 +19,10 @@ export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 
 /**
- * Projects - top level organization for test cases
+ * Teams group projects on the landing page. They grant no permissions: every user sees every team and project.
+ * A team can only be deleted once it has no projects (db.deleteTeam).
  */
-export const projects = mysqlTable("projects", {
+export const teams = mysqlTable("teams", {
   id: varchar("id", { length: 64 }).primaryKey(),
   name: varchar("name", { length: 255 }).notNull(),
   description: text("description"),
@@ -29,6 +30,25 @@ export const projects = mysqlTable("projects", {
   createdAt: timestamp("createdAt").defaultNow(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow(),
 });
+
+export type Team = typeof teams.$inferSelect;
+export type InsertTeam = typeof teams.$inferInsert;
+
+/**
+ * Projects - top level organization for test cases
+ */
+export const projects = mysqlTable("projects", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  name: varchar("name", { length: 255 }).notNull(),
+  description: text("description"),
+  // null: the project is in no team. Must stay nullable: projects created before teams existed have none.
+  teamId: varchar("teamId", { length: 64 }),
+  createdBy: varchar("createdBy", { length: 64 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow(),
+}, (table) => ({
+  teamIdx: index("team_idx").on(table.teamId),
+}));
 
 export type Project = typeof projects.$inferSelect;
 export type InsertProject = typeof projects.$inferInsert;

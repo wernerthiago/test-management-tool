@@ -6,6 +6,8 @@ import { nanoid } from "nanoid";
 import {
   InsertUser,
   users,
+  teams,
+  InsertTeam,
   projects,
   InsertProject,
   folders,
@@ -70,12 +72,82 @@ export async function pingDb(timeoutMs = 2000): Promise<boolean> {
   }
 }
 
-// ===== Projects =====
-export async function createProject(project: InsertProject) {
+// ===== Teams =====
+// A team groups projects; it grants no permissions. A team can only be deleted once it has no projects, so creating
+// a project in a team, or moving one into it, locks the team row (lockTeam) and cannot race with its deletion.
+
+export async function createTeam(team: InsertTeam) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.insert(projects).values(project);
-  return project;
+  await db.insert(teams).values(team);
+  return team;
+}
+
+export async function getAllTeams() {
+  const db = await getDb();
+  if (!db) return [];
+  return await db.select().from(teams).orderBy(asc(teams.name));
+}
+
+export async function getTeamById(id: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const [team] = await db.select().from(teams).where(eq(teams.id, id)).limit(1);
+  return team;
+}
+
+export async function updateTeam(id: string, data: Partial<Pick<InsertTeam, "name" | "description">>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  if (!hasValues(data)) return;
+  await db.update(teams).set(data).where(eq(teams.id, id));
+}
+
+/**
+ * Deletes a team, only if it has no projects: they must be deleted or moved to another team first.
+ * "not_found" also covers a team that was deleted meanwhile.
+ */
+export async function deleteTeam(id: string): Promise<"deleted" | "not_found" | "has_projects"> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return await db.transaction(async (tx) => {
+    // Waits for projects being created in or moved into the team (they hold a shared lock on it) and blocks new ones
+    const [team] = await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, id)).for("update");
+    if (!team) return "not_found";
+    // A locking read sees the latest committed rows, whatever the transaction's snapshot
+    const [project] = await tx
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.teamId, id))
+      .limit(1)
+      .for("share");
+    if (project) return "has_projects";
+    await tx.delete(teams).where(eq(teams.id, id));
+    return "deleted";
+  });
+}
+
+/** Whether an update sets anything: Drizzle skips undefined values and throws when none are left. */
+function hasValues(data: object) {
+  return Object.values(data).some((value) => value !== undefined);
+}
+
+/** Locks a team against deletion until the transaction ends. False if it does not exist. */
+async function lockTeam(tx: Transaction, teamId: string) {
+  const [team] = await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("share");
+  return Boolean(team);
+}
+
+// ===== Projects =====
+/** Creates a project. False, creating nothing, if its team does not exist (or was deleted meanwhile). */
+export async function createProject(project: InsertProject): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return await db.transaction(async (tx) => {
+    if (project.teamId && !(await lockTeam(tx, project.teamId))) return false;
+    await tx.insert(projects).values(project);
+    return true;
+  });
 }
 
 /** Every logged-in user can open every project. */
@@ -92,10 +164,22 @@ export async function getProjectById(id: string) {
   return result[0];
 }
 
-export async function updateProject(id: string, data: Partial<InsertProject>) {
+/**
+ * Updates a project's name, description or team (teamId null: no team). False, changing nothing, if the new team
+ * does not exist (or was deleted meanwhile).
+ */
+export async function updateProject(
+  id: string,
+  data: Partial<Pick<InsertProject, "name" | "description" | "teamId">>
+): Promise<boolean> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.update(projects).set(data).where(eq(projects.id, id));
+  if (!hasValues(data)) return true;
+  return await db.transaction(async (tx) => {
+    if (data.teamId && !(await lockTeam(tx, data.teamId))) return false;
+    await tx.update(projects).set(data).where(eq(projects.id, id));
+    return true;
+  });
 }
 
 /** Deletes a project and everything in it: runs, test cases (with what hangs off them), folders, custom fields, reporter tokens and report links. */
