@@ -8,9 +8,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { PlusIcon, TrashIcon, CodeIcon, FolderIcon, SettingsIcon } from "lucide-react";
+import { PlusIcon, TrashIcon, FolderIcon, SettingsIcon } from "lucide-react";
 import { toast } from "sonner";
 import { ApiTokensCard } from "@/components/ApiTokensCard";
+import { AutomationIntegrations } from "@/components/AutomationIntegrations";
 import { useLocation } from "wouter";
 
 export default function Settings() {
@@ -199,59 +200,6 @@ export default function Settings() {
     });
   };
 
-  const playwrightReporterCode = `// playwright.config.ts
-import { defineConfig } from '@playwright/test';
-
-export default defineConfig({
-  reporter: [
-    ['list'],
-    ['./qualityloom-reporter.ts'],
-  ],
-});
-
-// qualityloom-reporter.ts
-// Env: QUALITYLOOM_TOKEN (required, from Settings > Playwright Reporter),
-//      QUALITYLOOM_URL (default ${window.location.origin})
-import type { Reporter, TestCase, TestResult } from '@playwright/test/reporter';
-
-const STATUS: Record<string, string> = {
-  passed: 'passed', failed: 'failed', timedOut: 'failed',
-  skipped: 'skipped', interrupted: 'not_run',
-};
-const ANSI = /\\u001b\\[[0-9;]*m/g;
-
-export default class QualityLoomReporter implements Reporter {
-  // Keyed by test id: a retried test reports only its final attempt
-  private results = new Map<string, object>();
-
-  onTestEnd(test: TestCase, result: TestResult) {
-    this.results.set(test.id, {
-      testCaseTitle: test.title, // put "TC-<n>" in the title to link an existing case
-      status: STATUS[result.status] ?? 'not_run',
-      duration: result.duration,
-      errorMessage: result.error?.message?.replace(ANSI, ''),
-    });
-  }
-
-  async onEnd() {
-    const url = process.env.QUALITYLOOM_URL || '${window.location.origin}';
-    const token = process.env.QUALITYLOOM_TOKEN;
-    if (!token) {
-      console.error('[QualityLoom] QUALITYLOOM_TOKEN is not set; results not uploaded');
-      return;
-    }
-    const res = await fetch(\`\${url}/api/playwright/report\`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: \`Bearer \${token}\` },
-      body: JSON.stringify({
-        runName: \`Automated Run - \${new Date().toISOString()}\`,
-        results: [...this.results.values()],
-      }),
-    });
-    console.log(\`[QualityLoom] \${res.status}\`, await res.json());
-  }
-}`;
-
   return (
     <div className="space-y-6">
       <div>
@@ -264,7 +212,7 @@ export default class QualityLoomReporter implements Reporter {
           <TabsList>
             <TabsTrigger value="custom-fields">Custom Fields</TabsTrigger>
             <TabsTrigger value="folders">Folders</TabsTrigger>
-            <TabsTrigger value="playwright">Playwright Reporter</TabsTrigger>
+            <TabsTrigger value="automation">Automation</TabsTrigger>
           </TabsList>
 
           <TabsContent value="custom-fields" className="space-y-4">
@@ -542,43 +490,9 @@ export default class QualityLoomReporter implements Reporter {
             </Card>
           </TabsContent>
 
-          <TabsContent value="playwright" className="space-y-4">
-            {selectedProjectId && <ApiTokensCard projectId={selectedProjectId} />}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <CodeIcon className="h-5 w-5" />
-                  Playwright Reporter Integration
-                </CardTitle>
-                <CardDescription>
-                  Automatically send test results from Playwright to this test management tool
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div>
-                  <h4 className="font-medium mb-2">API Endpoint</h4>
-                  <code className="block p-3 bg-muted rounded-md text-sm">
-                    POST {window.location.origin}/api/playwright/report
-                  </code>
-                </div>
-                <div>
-                  <h4 className="font-medium mb-2">Custom Reporter Implementation</h4>
-                  <pre className="p-4 bg-muted rounded-md text-xs overflow-x-auto">
-                    {playwrightReporterCode}
-                  </pre>
-                </div>
-                <div className="bg-blue-50 border border-blue-200 rounded-md p-4">
-                  <h4 className="font-medium text-blue-900 mb-2">Instructions</h4>
-                  <ol className="text-sm text-blue-800 space-y-1 list-decimal list-inside">
-                    <li>Create an API token above and store it as a CI secret named <code>QUALITYLOOM_TOKEN</code></li>
-                    <li>Save the reporter code above as <code>qualityloom-reporter.ts</code> in your Playwright project</li>
-                    <li>Add the reporter to your <code>playwright.config.ts</code></li>
-                    <li>Optionally set <code>QUALITYLOOM_URL</code> if your tests run against a different QualityLoom address</li>
-                    <li>Run your tests: each run appears under Test Runs; tests are matched to cases by <code>TC-&lt;n&gt;</code> in the title, then by exact title</li>
-                  </ol>
-                </div>
-              </CardContent>
-            </Card>
+          <TabsContent value="automation" className="space-y-4">
+            <ApiTokensCard projectId={selectedProjectId} />
+            <AutomationIntegrations />
           </TabsContent>
         </Tabs>
       )}

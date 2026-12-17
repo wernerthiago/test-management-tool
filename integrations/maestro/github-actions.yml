@@ -1,0 +1,37 @@
+# Example GitHub Actions workflow: run Maestro flows, then send the JUnit report to QualityLoom.
+# Secret: QUALITYLOOM_TOKEN, a project API token from QualityLoom's Settings > Automation.
+# The E2E suite runs the "Upload results to QualityLoom" step as written (tests/e2e/maestro.spec.ts).
+name: Maestro
+
+on: [push, workflow_dispatch]
+
+jobs:
+  maestro:
+    runs-on: ubuntu-latest
+    env:
+      QUALITYLOOM_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      # Build your app and start an emulator or simulator here
+
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Run Maestro flows
+        run: maestro test --format junit --output report.xml .maestro/
+
+      - name: Upload results to QualityLoom
+        # maestro exits with an error when a flow fails: upload the report anyway
+        if: ${{ !cancelled() }}
+        env:
+          QUALITYLOOM_TOKEN: ${{ secrets.QUALITYLOOM_TOKEN }}
+        run: |
+          test -f report.xml || { echo "report.xml not found: Maestro did not run"; exit 1; }
+          curl --fail-with-body -sS -X POST \
+            "$QUALITYLOOM_URL/api/maestro/report?runName=Maestro%20$GITHUB_REF_NAME%20%23$GITHUB_RUN_NUMBER" \
+            -H "Authorization: Bearer $QUALITYLOOM_TOKEN" \
+            -H "Content-Type: application/xml" \
+            --data-binary @report.xml

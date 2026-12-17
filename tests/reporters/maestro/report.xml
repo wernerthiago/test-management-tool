@@ -1,0 +1,21 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name="Test Suite" device="Pixel 7 - API 34 (emulator-5554)" tests="6" failures="1" time="41.912" timestamp="2026-12-17T10:15:30">
+    <testcase id="Sample: login, linked by a property" name="Sample: login, linked by a property" classname="Sample: login, linked by a property" file=".maestro/login.yaml" time="7.418" timestamp="2026-12-17T10:15:30" status="SUCCESS">
+      <properties>
+        <property name="testCaseId" value="TC-1"/>
+        <property name="tags" value="smoke, auth"/>
+      </properties>
+    </testcase>
+    <testcase id="TC-2" name="Sample: search, linked by junitId" classname="Search" file=".maestro/search.yaml" time="5.02" timestamp="2026-12-17T10:15:38" status="SUCCESS"/>
+    <testcase id="Sample: checkout fails" name="Sample: checkout fails" classname="Sample: checkout fails" file=".maestro/checkout.yaml" time="12.731" timestamp="2026-12-17T10:15:43" status="ERROR">
+      <properties>
+        <property name="priority" value="high"/>
+      </properties>
+      <failure>Assertion is false: "Order confirmed" is visible</failure>
+    </testcase>
+    <testcase id="Sample: edit profile, passes with a warning" name="Sample: edit profile, passes with a warning" classname="Sample: edit profile, passes with a warning" file=".maestro/profile.yaml" time="9.5" timestamp="2026-12-17T10:15:56" status="WARNING"/>
+    <testcase id="Sample: logout, canceled" name="Sample: logout, canceled" classname="Sample: logout, canceled" file=".maestro/logout.yaml" time="0.0" timestamp="2026-12-17T10:16:05" status="CANCELED"/>
+    <testcase id="Sample: onboarding TC-3 by name" name="Sample: onboarding TC-3 by name" classname="Sample: onboarding TC-3 by name" file=".maestro/onboarding.yaml" time="7.243" timestamp="2026-12-17T10:16:05" status="SUCCESS"/>
+  </testsuite>
+</testsuites>

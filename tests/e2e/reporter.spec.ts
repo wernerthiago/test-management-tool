@@ -2,14 +2,15 @@ import { test, expect } from './fixtures';
 import { nanoid } from 'nanoid';
 import type { APIRequestContext } from '@playwright/test';
 import { ReporterSettingsPage } from './pages/ReporterSettingsPage';
+import { runPlaywrightSample } from './reporterSamples';
 
 const RESULTS = [
   { testCaseTitle: 'Reporter passes', status: 'passed', duration: 120 },
   { testCaseTitle: 'Reporter fails', status: 'failed', duration: 80, errorMessage: 'boom' },
 ];
 
-async function report(request: APIRequestContext, baseUrl: string, body: object, token?: string) {
-  return request.post(`${baseUrl}/api/playwright/report`, {
+async function report(request: APIRequestContext, baseUrl: string, body: object, token?: string, query = '') {
+  return request.post(`${baseUrl}/api/playwright/report${query}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     data: body,
   });
@@ -94,5 +95,91 @@ test.describe('Playwright reporter API tokens', () => {
     await expect(settings.tokenRow('Short-lived')).toBeHidden();
     const res = await report(page.request, baseUrl, { runName: 'Revoked', results: RESULTS }, token);
     expect(res.status()).toBe(401);
+  });
+
+  test('should reject a report with an invalid result and record nothing', async ({ page, utils }) => {
+    const token = await utils.createApiTokenForProject(projectId);
+
+    const res = await report(page.request, baseUrl, { runName: 'Invalid', results: [{ testCaseTitle: 'x', status: 'exploded' }] }, token);
+
+    expect(res.status()).toBe(400);
+    expect((await res.json()).error).toContain('results.0.status: unknown status "exploded"');
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+  });
+
+  test('should show how results would be matched without recording anything on a dry run', async ({ page, utils }) => {
+    await utils.createTestCase({ projectId, caseNumber: 1, title: 'Reporter passes', createdBy: userId });
+    const token = await utils.createApiTokenForProject(projectId);
+
+    const res = await report(page.request, baseUrl, { runName: 'Dry run', results: RESULTS }, token, '?dryRun=true');
+
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({
+      dryRun: true,
+      executionCount: 2,
+      createdTestCases: 1,
+      results: [
+        { title: 'Reporter passes', testCase: 'TC-1', matchedBy: 'title' },
+        { title: 'Reporter fails', testCase: null, matchedBy: 'created' },
+      ],
+    });
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+    expect(await utils.getTestCasesWithType(projectId)).toHaveLength(1);
+  });
+
+  test('should record a real Playwright run sent by the QualityLoom reporter', async ({ utils }) => {
+    test.setTimeout(150_000);
+    for (const [caseNumber, title] of [[1, 'Login'], [2, 'Search'], [3, 'Profile']] as const) {
+      await utils.createTestCase({ projectId, caseNumber, title, createdBy: userId });
+    }
+    await utils.createCustomField({ projectId, name: 'Type', fieldType: 'dropdown', options: 'manual,automated' });
+    const token = await utils.createApiTokenForProject(projectId);
+
+    const { output } = await runPlaywrightSample({ baseUrl, token, runName: 'Sample suite' });
+
+    expect(output).toContain(`[QualityLoom] Recorded 7 results as TR-1: ${baseUrl}/test-runs/`);
+    const [run] = await utils.getTestRunsByProject(projectId);
+    expect(run).toMatchObject({ runNumber: 1, name: 'Sample suite', createdBy: 'playwright-reporter', executions: 7 });
+    const executions = await utils.getExecutionsByRun(run.id);
+    expect(executions.map(e => [e.testCaseNumber, e.title, e.status])).toEqual([
+      [1, 'Login', 'passed'], // "TC-1" in the title
+      [2, 'Search', 'passed'], // @TC-2 tag
+      [3, 'Profile', 'passed'], // testCaseId annotation
+      [4, 'Sample: fails with an assertion error', 'failed'],
+      [5, 'Sample: passes on retry', 'passed'], // only the final attempt counts
+      [6, 'Sample: times out', 'failed'],
+      [7, 'Sample: skipped', 'skipped'],
+    ]);
+    const failure = executions.find(e => e.testCaseNumber === 4)!;
+    expect(failure.errorMessage).toContain('the sample is meant to fail');
+    expect(failure.errorMessage).not.toContain('\u001b');
+    expect(executions.find(e => e.testCaseNumber === 6)!.errorMessage).toContain('Test timeout of 300ms exceeded');
+    expect(executions.every(e => e.executedBy === 'playwright-reporter' && e.duration !== null)).toBe(true);
+    expect((await utils.getTestCasesWithType(projectId)).map(c => c.type)).toEqual(Array(7).fill('automated'));
+  });
+
+  test('should only print the matches when the reporter runs with QUALITYLOOM_DRY_RUN', async ({ utils }) => {
+    test.setTimeout(150_000);
+    await utils.createTestCase({ projectId, caseNumber: 1, title: 'Login', createdBy: userId });
+    const token = await utils.createApiTokenForProject(projectId);
+
+    const { output } = await runPlaywrightSample({ baseUrl, token, runName: 'Sample dry run', dryRun: true });
+
+    expect(output).toContain('[QualityLoom] Dry run: 7 results, 6 new cases would be created');
+    expect(output).toContain('[QualityLoom]   TC-1 ← TC-1 Sample: passes, linked by its title (passed)');
+    expect(output).toContain('[QualityLoom] Warning: TC-2 (from "Sample: passes, linked by a tag") does not exist in this project');
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+  });
+
+  test("should offer the reporter for download, defaulting to this server's address", async ({ page }) => {
+    const settings = new ReporterSettingsPage(page);
+    await settings.goto();
+
+    const { fileName, content } = await settings.downloadPlaywrightReporter();
+
+    expect(fileName).toBe('qualityloom-reporter.ts');
+    expect(content).toContain(`const DEFAULT_URL = "${baseUrl}";`);
+    expect(content).toContain('export default class QualityLoomReporter');
+    await expect(settings.playwrightReporterCode).toContainText(`const DEFAULT_URL = "${baseUrl}";`);
   });
 });

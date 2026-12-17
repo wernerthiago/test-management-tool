@@ -1,157 +1,143 @@
 import { Router } from "express";
-import { nanoid } from "nanoid";
-import * as db from "./db";
-import { hashApiToken } from "./utils/apiToken";
+import { z } from "zod";
+import {
+  authenticateReporter,
+  ingestResponse,
+  ingestRun,
+  isTruthyParam,
+  sendIngestError,
+} from "./ingest/ingest";
+import {
+  EXECUTION_STATUSES,
+  MAX_RESULTS,
+  MAX_RUN_NAME_LENGTH,
+  TEST_CASE_PRIORITIES,
+  cleanText,
+  parseTestCaseReference,
+  truncate,
+  type IngestResult,
+} from "./ingest/plan";
 
 const router = Router();
 
+/** Playwright's own result statuses, accepted as well as QualityLoom's */
+const PLAYWRIGHT_STATUSES: Record<string, IngestResult["status"]> = {
+  timedOut: "failed",
+  interrupted: "not_run",
+};
+
+const resultSchema = z.object({
+  testCaseTitle: z
+    .string({ error: "required (the test's title)" })
+    .trim()
+    .min(1, "must not be empty"),
+  status: z
+    .string()
+    .nullish()
+    .transform((value, ctx) => {
+      if (!value) return "not_run" as const;
+      const status = (EXECUTION_STATUSES as readonly string[]).includes(value)
+        ? (value as IngestResult["status"])
+        : PLAYWRIGHT_STATUSES[value];
+      if (!status) {
+        ctx.addIssue({
+          code: "custom",
+          message: `unknown status "${value}" (use ${EXECUTION_STATUSES.join(", ")})`,
+        });
+        return z.NEVER;
+      }
+      return status;
+    }),
+  duration: z.number().nullish(),
+  errorMessage: z.string().nullish(),
+  comment: z.string().nullish(),
+  /** Optional explicit link: "TC-12" or 12 */
+  testCaseId: z
+    .union([z.string(), z.number()])
+    .nullish()
+    .refine(
+      value => value == null || parseTestCaseReference(value) != null,
+      'testCaseId must look like "TC-12"'
+    ),
+  priority: z.enum(TEST_CASE_PRIORITIES).nullish(),
+});
+
+const bodySchema = z.object({
+  projectId: z.string().nullish(),
+  runName: z.string({ error: "required" }).trim().min(1, "must not be empty"),
+  description: z.string().nullish(),
+  results: z
+    .array(resultSchema)
+    .max(MAX_RESULTS, `at most ${MAX_RESULTS} results per upload`),
+});
+
+/** First validation problems as one line, e.g. "results.3.status: unknown status "weird"" */
+function describeIssues(error: z.ZodError) {
+  return error.issues
+    .slice(0, 5)
+    .map(issue =>
+      issue.path.length
+        ? `${issue.path.join(".")}: ${issue.message}`
+        : issue.message
+    )
+    .join("; ");
+}
+
 /**
- * Playwright Reporter API
- * POST /api/playwright/report
- * 
- * Accepts test results from Playwright custom reporter
- * and creates/updates test runs and executions
+ * POST /api/playwright/report — JSON results from the QualityLoom Playwright reporter
+ * (integrations/playwright/qualityloom-reporter.ts, also shown in Settings > Automation).
+ * Body: { runName, description?, projectId?, results: [{ testCaseTitle, status?, duration?, errorMessage?, comment?,
+ * testCaseId?, priority? }] }. Add ?dryRun=true to see how results would be matched without recording anything.
  */
 router.post("/report", async (req, res) => {
   try {
-    // Authenticate with a project API token: "Authorization: Bearer qlt_..." (created in Settings)
-    const header = req.headers.authorization ?? "";
-    const presented = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-    const token = presented ? await db.getApiTokenByHash(hashApiToken(presented)) : null;
-    if (!token) {
-      return res.status(401).json({
-        success: false,
-        error: "Missing or invalid API token. Send 'Authorization: Bearer <token>'; create a token in the project's Settings > Playwright Reporter tab.",
-      });
+    const auth = await authenticateReporter(req, req.body?.projectId);
+    if (!auth.ok)
+      return res
+        .status(auth.status)
+        .json({ success: false, error: auth.error });
+
+    if (!req.body?.runName || !Array.isArray(req.body?.results)) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          error: "Missing required fields: runName, results",
+        });
     }
-
-    // The token decides the project; a projectId in the body is optional but must match
-    const projectId = token.projectId;
-    if (req.body?.projectId && req.body.projectId !== projectId) {
-      return res.status(403).json({ success: false, error: "This API token belongs to a different project" });
+    const parsed = bodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          error: `Invalid report: ${describeIssues(parsed.error)}`,
+        });
     }
-    if (!(await db.getProjectById(projectId))) {
-      return res.status(403).json({ success: false, error: "The project for this API token no longer exists" });
-    }
+    const body = parsed.data;
 
-    const { runName, results } = req.body ?? {};
-    if (!runName || !Array.isArray(results)) {
-      return res.status(400).json({
-        success: false,
-        error: "Missing required fields: runName, results",
-      });
-    }
-    await db.touchApiToken(token.id);
-
-    // Create a new test run
-    const runId = nanoid();
-    const run = {
-      id: runId,
-      projectId,
-      runNumber: 0, // Will be auto-generated by createTestRun
-      name: runName,
-      description: `Automated test run from Playwright - ${new Date().toISOString()}`,
-      createdBy: "playwright-reporter",
-      completedAt: new Date(),
-    };
-
-    await db.createTestRun(run);
-
-    // The UI shows a case's type through the project's "Type" custom field, not the testType column
-    const customFields = await db.getCustomFieldsByProject(projectId);
-    const typeField = customFields.find(
-      f => f.name.toLowerCase() === "type" && (f.options ?? "").split(",").map(o => o.trim()).includes("automated")
-    );
-
-    // Process each test result
-    const executionIds: string[] = [];
-    for (const result of results) {
-      const { testCaseTitle, status, duration, errorMessage } = result;
-
-      // Try to find existing test case by TC-# identifier or title
-      const existingTestCases = await db.getTestCasesByProject(projectId);
-      let testCase;
-
-      // Check if test name contains TC-# identifier
-      const tcMatch = testCaseTitle.match(/TC-(\d+)/);
-      if (tcMatch) {
-        const testCaseNumber = parseInt(tcMatch[1], 10);
-        testCase = existingTestCases.find(tc => tc.testCaseNumber === testCaseNumber);
-      }
-
-      // If not found by TC-#, try to find by exact title match
-      if (!testCase) {
-        testCase = existingTestCases.find(tc => tc.title === testCaseTitle);
-      }
-
-      if (!testCase) {
-        // Create new test case
-        const testCaseId = nanoid();
-        const testCaseNumber = await db.getNextTestCaseNumber(projectId);
-        const newTestCase = {
-          id: testCaseId,
-          projectId,
-          testCaseNumber,
-          folderId: null,
-          title: testCaseTitle,
-          description: "Auto-created from Playwright test",
-          preconditions: null,
-          testType: "automated" as const,
-          priority: "medium" as const,
-          createdBy: "playwright-reporter",
-        };
-        await db.createTestCase(newTestCase);
-        testCase = await db.getTestCaseById(testCaseId);
-      }
-
-      if (!testCase) {
-        console.error("Failed to create or find test case");
-        continue;
-      }
-
-      // Mark the case as automated unless its Type was already set (never overwrite e.g. "manual")
-      if (typeField) {
-        const values = await db.getCustomFieldValuesByTestCase(testCase.id);
-        if (!values.some(v => v.customFieldId === typeField.id)) {
-          await db.createCustomFieldValue({
-            id: nanoid(),
-            testCaseId: testCase.id,
-            customFieldId: typeField.id,
-            value: "automated",
-          });
-        }
-      }
-
-      // Create test execution
-      const executionId = nanoid();
-      await db.createTestExecution({
-        id: executionId,
-        testRunId: runId,
-        testCaseId: testCase.id,
-        status: status || "not_run",
-        executedBy: "playwright-reporter",
-        executedAt: new Date(),
-        duration: duration || null,
-        comment: null,
-        errorMessage: errorMessage || null,
-      });
-
-      executionIds.push(executionId);
-    }
-
-    return res.json({
-      success: true,
-      runId,
-      executionCount: executionIds.length,
+    const outcome = await ingestRun({
+      projectId: auth.projectId,
+      source: "playwright",
+      name: truncate(body.runName, MAX_RUN_NAME_LENGTH),
+      description:
+        cleanText(body.description) ??
+        `Automated test run from Playwright - ${new Date().toISOString()}`,
+      dryRun: isTruthyParam(req.query.dryRun),
+      results: body.results.map(r => ({
+        title: r.testCaseTitle,
+        status: r.status,
+        durationMs: r.duration,
+        errorMessage: r.errorMessage,
+        comment: r.comment,
+        testCaseNumber: parseTestCaseReference(r.testCaseId),
+        priority: r.priority,
+      })),
     });
+    return res.json(ingestResponse(req, outcome));
   } catch (error) {
-    console.error("[Playwright Reporter] Error processing results:", error);
-    return res.status(500).json({
-      success: false,
-      error: "Internal server error",
-    });
+    return sendIngestError(res, "playwright", error);
   }
 });
 
 export default router;
-

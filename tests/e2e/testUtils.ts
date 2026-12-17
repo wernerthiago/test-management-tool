@@ -301,9 +301,47 @@ export async function createApiTokenForProject(projectId: string, name = 'e2e to
 
 export async function getTestRunsByProject(projectId: string) {
   const conn = await connect();
-  const [rows] = await conn.query('SELECT id, name, (SELECT COUNT(*) FROM testExecutions e WHERE e.testRunId = r.id) AS executions FROM testRuns r WHERE projectId = ?', [projectId]);
+  const [rows] = await conn.query(
+    'SELECT id, runNumber, name, description, createdBy, (SELECT COUNT(*) FROM testExecutions e WHERE e.testRunId = r.id) AS executions FROM testRuns r WHERE projectId = ? ORDER BY runNumber',
+    [projectId]
+  );
   await conn.end();
-  return rows as Array<{ id: string; name: string; executions: number }>;
+  return rows as Array<{ id: string; runNumber: number; name: string; description: string | null; createdBy: string; executions: number }>;
+}
+
+/** A run's results with their cases, as an upload recorded them (ordered by TC number). */
+export async function getExecutionsByRun(testRunId: string) {
+  const conn = await connect();
+  const [rows] = await conn.query(
+    `SELECT c.testCaseNumber, c.title, e.status, e.duration, e.errorMessage, e.comment, e.executedBy
+       FROM testExecutions e JOIN testCases c ON c.id = e.testCaseId
+      WHERE e.testRunId = ? ORDER BY c.testCaseNumber, e.id`,
+    [testRunId]
+  );
+  await conn.end();
+  return rows as Array<{
+    testCaseNumber: number;
+    title: string;
+    status: string;
+    duration: number | null;
+    errorMessage: string | null;
+    comment: string | null;
+    executedBy: string | null;
+  }>;
+}
+
+/** A project's cases with the value of their "Type" custom field (null when unset). */
+export async function getTestCasesWithType(projectId: string) {
+  const conn = await connect();
+  const [rows] = await conn.query(
+    `SELECT c.testCaseNumber, c.title, c.testType, c.priority, c.createdBy,
+            (SELECT v.value FROM testCaseCustomFieldValues v JOIN customFields f ON f.id = v.customFieldId
+              WHERE v.testCaseId = c.id AND f.name = 'Type' LIMIT 1) AS type
+       FROM testCases c WHERE c.projectId = ? ORDER BY c.testCaseNumber`,
+    [projectId]
+  );
+  await conn.end();
+  return rows as Array<{ testCaseNumber: number; title: string; testType: string; priority: string; createdBy: string; type: string | null }>;
 }
 
 /** Removes a project and everything the tests may have created in it. */

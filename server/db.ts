@@ -1,5 +1,7 @@
+import { createHash } from "crypto";
 import { eq, desc, and, asc, sql, inArray, isNotNull, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
 import { nanoid } from "nanoid";
 import {
   InsertUser,
@@ -672,4 +674,151 @@ export async function touchReportShare(id: string) {
         sql`(${reportShares.lastViewedAt} IS NULL OR ${reportShares.lastViewedAt} < NOW() - INTERVAL 1 MINUTE)`
       )
     );
+}
+
+// ==================== Automation result ingestion ====================
+
+export type TestCaseRef = { id: string; testCaseNumber: number; title: string };
+export type ExecutionStatus = InsertTestExecution["status"] & string;
+export type TestCasePriority = NonNullable<InsertTestCase["priority"]>;
+
+/** What one upload adds: the cases to create (ids chosen by the caller) and one execution per result. */
+export type AutomationRunPlan = {
+  newCases: Array<{ id: string; title: string; priority: TestCasePriority }>;
+  executions: Array<{
+    testCaseId: string;
+    status: ExecutionStatus;
+    duration: number | null;
+    comment: string | null;
+    errorMessage: string | null;
+  }>;
+};
+
+/** Another upload to the same project held the numbering lock for too long. */
+export class ProjectBusyError extends Error {}
+
+const INGEST_LOCK_TIMEOUT_S = 60;
+const INSERT_CHUNK = 500;
+
+/** Id, number and title of a project's cases, newest first (what result matching needs, without the text columns). */
+export async function getTestCaseRefsByProject(projectId: string): Promise<TestCaseRef[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return await db
+    .select({ id: testCases.id, testCaseNumber: testCases.testCaseNumber, title: testCases.title })
+    .from(testCases)
+    .where(eq(testCases.projectId, projectId))
+    .orderBy(desc(testCases.createdAt));
+}
+
+/**
+ * Records an automated run atomically. The project's cases are read and `plan` is applied while a per-project MySQL
+ * named lock is held, so concurrent uploads (sharded CI jobs, or Playwright and Maestro at once) cannot hand out the
+ * same TC-/TR- numbers. GET_LOCK belongs to a session, so the whole upload runs on one dedicated connection that is
+ * outside the pool: uploads waiting for the lock never starve the rest of the app of connections.
+ */
+export async function recordAutomationRun(input: {
+  projectId: string;
+  name: string;
+  description: string | null;
+  actor: string;
+  /** Custom field to set to "automated" on cases that have no value for it yet */
+  typeFieldId: string | null;
+  plan: (cases: TestCaseRef[]) => AutomationRunPlan;
+}) {
+  if (!process.env.DATABASE_URL) throw new Error("Database not available");
+  const connection = await mysql.createConnection(process.env.DATABASE_URL);
+  const lockName = "qualityloom_ingest_" + createHash("sha256").update(input.projectId).digest("hex").slice(0, 40);
+  try {
+    const [rows] = await connection.query("SELECT GET_LOCK(?, ?) AS acquired", [lockName, INGEST_LOCK_TIMEOUT_S]);
+    if ((rows as Array<{ acquired: number | null }>)[0]?.acquired !== 1) {
+      throw new ProjectBusyError(`Timed out after ${INGEST_LOCK_TIMEOUT_S}s waiting for another upload to this project`);
+    }
+    const db = drizzle({ client: connection });
+    return await db.transaction(async tx => {
+      const cases = await tx
+        .select({ id: testCases.id, testCaseNumber: testCases.testCaseNumber, title: testCases.title })
+        .from(testCases)
+        .where(eq(testCases.projectId, input.projectId))
+        .orderBy(desc(testCases.createdAt));
+      const plan = input.plan(cases);
+      const now = new Date();
+
+      let nextCaseNumber = cases.reduce((max, c) => Math.max(max, c.testCaseNumber), 0) + 1;
+      const newCases: InsertTestCase[] = plan.newCases.map(c => ({
+        id: c.id,
+        projectId: input.projectId,
+        testCaseNumber: nextCaseNumber++,
+        folderId: null,
+        title: c.title,
+        description: `Auto-created from ${input.actor}`,
+        preconditions: null,
+        testType: "automated",
+        priority: c.priority,
+        createdBy: input.actor,
+      }));
+      for (let i = 0; i < newCases.length; i += INSERT_CHUNK) {
+        await tx.insert(testCases).values(newCases.slice(i, i + INSERT_CHUNK));
+      }
+
+      // Mark every reported case as automated unless its Type is already set (never overwrite e.g. "manual")
+      if (input.typeFieldId) {
+        const caseIds = Array.from(new Set(plan.executions.map(e => e.testCaseId)));
+        const alreadySet = new Set<string>();
+        for (let i = 0; i < caseIds.length; i += INSERT_CHUNK) {
+          const existing = await tx
+            .select({ testCaseId: testCaseCustomFieldValues.testCaseId })
+            .from(testCaseCustomFieldValues)
+            .where(
+              and(
+                eq(testCaseCustomFieldValues.customFieldId, input.typeFieldId),
+                inArray(testCaseCustomFieldValues.testCaseId, caseIds.slice(i, i + INSERT_CHUNK))
+              )
+            );
+          existing.forEach(v => alreadySet.add(v.testCaseId));
+        }
+        const values = caseIds
+          .filter(id => !alreadySet.has(id))
+          .map(testCaseId => ({ id: nanoid(), testCaseId, customFieldId: input.typeFieldId!, value: "automated" }));
+        for (let i = 0; i < values.length; i += INSERT_CHUNK) {
+          await tx.insert(testCaseCustomFieldValues).values(values.slice(i, i + INSERT_CHUNK));
+        }
+      }
+
+      const [{ maxRun }] = await tx
+        .select({ maxRun: sql<number | null>`MAX(${testRuns.runNumber})` })
+        .from(testRuns)
+        .where(eq(testRuns.projectId, input.projectId));
+      const run = {
+        id: nanoid(),
+        projectId: input.projectId,
+        runNumber: Number(maxRun ?? 0) + 1,
+        name: input.name,
+        description: input.description,
+        createdBy: input.actor,
+        completedAt: now,
+      };
+      await tx.insert(testRuns).values(run);
+
+      const executions: InsertTestExecution[] = plan.executions.map(e => ({
+        id: nanoid(),
+        testRunId: run.id,
+        testCaseId: e.testCaseId,
+        status: e.status,
+        executedBy: input.actor,
+        executedAt: now,
+        duration: e.duration,
+        comment: e.comment,
+        errorMessage: e.errorMessage,
+      }));
+      for (let i = 0; i < executions.length; i += INSERT_CHUNK) {
+        await tx.insert(testExecutions).values(executions.slice(i, i + INSERT_CHUNK));
+      }
+      return { runId: run.id, runNumber: run.runNumber, executionCount: executions.length, createdTestCases: newCases.length };
+    });
+  } finally {
+    // Closing the session releases the lock too; the explicit release just makes it immediate
+    await connection.query("SELECT RELEASE_LOCK(?)", [lockName]).catch(() => {});
+    await connection.end().catch(() => {});
+  }
 }

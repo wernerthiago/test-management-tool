@@ -109,5 +109,4 @@ temp/
 # Tests
 /test-results
 /playwright-report/
-tests/e2e/global-app-pid
 tests/e2e/global-state.json

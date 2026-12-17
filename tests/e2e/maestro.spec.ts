@@ -1,0 +1,309 @@
+import { test, expect } from "./fixtures";
+import { nanoid } from "nanoid";
+import { readFileSync } from "fs";
+import type { APIRequestContext } from "@playwright/test";
+import { ReporterSettingsPage } from "./pages/ReporterSettingsPage";
+import { MAESTRO_SAMPLE_REPORT, runMaestroUploadStep } from "./reporterSamples";
+
+const SAMPLE_XML = readFileSync(MAESTRO_SAMPLE_REPORT, "utf8");
+
+function flowsXml(...names: string[]) {
+  const cases = names.map(
+    name =>
+      `<testcase id="${name}" name="${name}" classname="${name}" time="1.0" status="SUCCESS"/>`
+  );
+  return `<?xml version='1.0' encoding='UTF-8'?><testsuites><testsuite name="Test Suite" tests="${names.length}" failures="0">${cases.join("")}</testsuite></testsuites>`;
+}
+
+async function upload(
+  request: APIRequestContext,
+  baseUrl: string,
+  {
+    token,
+    body = SAMPLE_XML,
+    contentType = "application/xml",
+    query = "",
+  }: { token?: string; body?: string; contentType?: string; query?: string }
+) {
+  return request.post(`${baseUrl}/api/maestro/report${query}`, {
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "Content-Type": contentType,
+    },
+    data: body,
+  });
+}
+
+test.describe("Maestro results", () => {
+  let projectId: string;
+  let userId: string;
+  let baseUrl: string;
+
+  test.beforeEach(async ({ page, utils }) => {
+    baseUrl = await utils.resolveBaseUrl();
+    const user = await utils.createTestUser({
+      email: `maestro-${nanoid(8)}@example.com`.toLowerCase(),
+      password: "Maestr0-Pass!",
+    });
+    userId = user.id;
+    const project = await utils.createTestProject({
+      name: `maestro-${Date.now()}`,
+      createdBy: user.id,
+    });
+    projectId = project.id;
+    await utils.signInAs(page, user.id);
+    await page.addInitScript(
+      (id: string) => localStorage.setItem("selectedProjectId", id),
+      projectId
+    );
+  });
+
+  test.afterEach(async ({ utils }) => {
+    await utils.deleteProjectData(projectId);
+    await utils.deleteUserById(userId);
+  });
+
+  test("should record a Maestro report uploaded by the documented CI step", async ({
+    utils,
+  }) => {
+    for (const [caseNumber, title] of [
+      [1, "Login"],
+      [2, "Search"],
+      [3, "Onboarding"],
+    ] as const) {
+      await utils.createTestCase({
+        projectId,
+        caseNumber,
+        title,
+        createdBy: userId,
+      });
+    }
+    await utils.createCustomField({
+      projectId,
+      name: "Type",
+      fieldType: "dropdown",
+      options: "manual,automated",
+    });
+    const token = await utils.createApiTokenForProject(projectId);
+
+    const { code, response, output } = await runMaestroUploadStep({
+      baseUrl,
+      token,
+      refName: "main",
+      runNumber: "42",
+    });
+
+    expect(code, output).toBe(0);
+    expect(response).toMatchObject({
+      success: true,
+      runNumber: 1,
+      executionCount: 6,
+      createdTestCases: 3,
+    });
+    const [run] = await utils.getTestRunsByProject(projectId);
+    expect(run).toMatchObject({
+      name: "Maestro main #42",
+      createdBy: "maestro-reporter",
+      executions: 6,
+    });
+    expect(run.description).toContain(
+      "Automated test run from Maestro on Pixel 7 - API 34 (emulator-5554)"
+    );
+    const executions = await utils.getExecutionsByRun(run.id);
+    expect(
+      executions.map(e => [e.testCaseNumber, e.title, e.status, e.duration])
+    ).toEqual([
+      [1, "Login", "passed", 7418], // testCaseId property
+      [2, "Search", "passed", 5020], // junitId: TC-2
+      [3, "Onboarding", "passed", 7243], // "TC-3" in the flow name
+      [4, "Sample: checkout fails", "failed", 12731],
+      [5, "Sample: edit profile, passes with a warning", "passed", 9500],
+      [6, "Sample: logout, canceled", "not_run", 0],
+    ]);
+    expect(executions[3].errorMessage).toBe(
+      'Assertion is false: "Order confirmed" is visible'
+    );
+    expect(executions[4].comment).toBe(
+      "Warning: the flow passed with warnings"
+    );
+    const cases = await utils.getTestCasesWithType(projectId);
+    expect(cases.map(c => c.type)).toEqual(Array(6).fill("automated"));
+    expect(cases[3]).toMatchObject({
+      testType: "automated",
+      priority: "high",
+      createdBy: "maestro-reporter",
+    });
+  });
+
+  test("should reject an upload without a token", async ({ page, utils }) => {
+    const res = await upload(page.request, baseUrl, {});
+
+    expect(res.status()).toBe(401);
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+  });
+
+  test("should reject a token used for a different project", async ({
+    page,
+    utils,
+  }) => {
+    const token = await utils.createApiTokenForProject(projectId);
+
+    const res = await upload(page.request, baseUrl, {
+      token,
+      query: "?projectId=some-other-project",
+    });
+
+    expect(res.status()).toBe(403);
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+  });
+
+  test("should explain the content type when the report is not sent as XML", async ({
+    page,
+    utils,
+  }) => {
+    const token = await utils.createApiTokenForProject(projectId);
+
+    // What `curl --data-binary @report.xml` sends without a Content-Type header
+    const res = await upload(page.request, baseUrl, {
+      token,
+      contentType: "application/x-www-form-urlencoded",
+    });
+
+    expect(res.status()).toBe(415);
+    expect((await res.json()).error).toContain("Content-Type: application/xml");
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+  });
+
+  test("should reject malformed XML and record nothing", async ({
+    page,
+    utils,
+  }) => {
+    const token = await utils.createApiTokenForProject(projectId);
+
+    const res = await upload(page.request, baseUrl, {
+      token,
+      body: '<testsuites><testsuite><testcase name="x"></testsuite>',
+    });
+
+    expect(res.status()).toBe(400);
+    expect((await res.json()).error).toMatch(/^Malformed XML at line 1/);
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+  });
+
+  test("should reject XML with a DOCTYPE", async ({ page, utils }) => {
+    const token = await utils.createApiTokenForProject(projectId);
+    const body =
+      '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><testsuites><testsuite><testcase name="&a;"/></testsuite></testsuites>';
+
+    const res = await upload(page.request, baseUrl, { token, body });
+
+    expect(res.status()).toBe(400);
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+  });
+
+  test("should show how flows would be matched without recording anything on a dry run", async ({
+    page,
+    utils,
+  }) => {
+    await utils.createTestCase({
+      projectId,
+      caseNumber: 1,
+      title: "Login",
+      createdBy: userId,
+    });
+    const token = await utils.createApiTokenForProject(projectId);
+
+    const res = await upload(page.request, baseUrl, {
+      token,
+      query: "?dryRun=true",
+    });
+
+    expect(res.status()).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      dryRun: true,
+      executionCount: 6,
+      createdTestCases: 5,
+    });
+    expect(body.results[0]).toEqual({
+      title: "Sample: login, linked by a property",
+      status: "passed",
+      testCase: "TC-1",
+      matchedBy: "reference",
+    });
+    expect(body.warnings).toContain(
+      'TC-2 (from "Sample: search, linked by junitId") does not exist in this project; matched by title instead'
+    );
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+    expect(await utils.getTestCasesWithType(projectId)).toHaveLength(1);
+  });
+
+  test("should give simultaneous uploads distinct run and case numbers", async ({
+    page,
+    utils,
+  }) => {
+    const token = await utils.createApiTokenForProject(projectId);
+    const flows = ["Alpha", "Beta", "Gamma"];
+
+    // Maestro and Playwright uploads to the same project at once, each creating the same three cases
+    const responses = await Promise.all([
+      ...[1, 2, 3].map(i =>
+        upload(page.request, baseUrl, {
+          token,
+          body: flowsXml(...flows),
+          query: `?runName=Maestro%20${i}`,
+        })
+      ),
+      ...[1, 2, 3].map(i =>
+        page.request.post(`${baseUrl}/api/playwright/report`, {
+          headers: { Authorization: `Bearer ${token}` },
+          data: {
+            runName: `Playwright ${i}`,
+            results: flows.map(testCaseTitle => ({
+              testCaseTitle,
+              status: "passed",
+            })),
+          },
+        })
+      ),
+    ]);
+
+    expect(responses.map(r => r.status())).toEqual(Array(6).fill(200));
+    const runs = await utils.getTestRunsByProject(projectId);
+    expect(runs.map(r => r.runNumber)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(runs.every(r => r.executions === 3)).toBe(true);
+    // The first upload to get the lock creates the cases; the others find them by title
+    expect(
+      (await utils.getTestCasesWithType(projectId)).map(c => [
+        c.testCaseNumber,
+        c.title,
+      ])
+    ).toEqual([
+      [1, "Alpha"],
+      [2, "Beta"],
+      [3, "Gamma"],
+    ]);
+  });
+
+  test("should show the Maestro endpoint and CI workflow for this server in Settings", async ({
+    page,
+  }) => {
+    const settings = new ReporterSettingsPage(page);
+
+    await settings.goto();
+
+    await expect(settings.maestroSection).toBeVisible();
+    await expect(settings.maestroEndpoint).toHaveText(
+      `POST ${baseUrl}/api/maestro/report`
+    );
+    await expect(settings.maestroWorkflowCode).toContainText(
+      `QUALITYLOOM_URL: ${baseUrl}`
+    );
+    await expect(settings.maestroWorkflowCode).toContainText(
+      "maestro test --format junit --output report.xml"
+    );
+    await expect(settings.maestroWorkflowCode).toContainText(
+      "--data-binary @report.xml"
+    );
+  });
+});
