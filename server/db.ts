@@ -114,25 +114,40 @@ export async function deleteProject(id: string) {
 
 // The schema has no foreign keys, so nothing cascades in MySQL: these helpers delete the dependent rows.
 // A new table that points at a test case or a test run must be added here.
+//
+// They lock the parent rows (SELECT ... FOR UPDATE) and then delete the dependent rows by id, through their indexes.
+// Don't write `DELETE ... WHERE x IN (SELECT ...)` instead: MySQL runs it as a scan of the whole child table, which
+// locks every row of that table until commit, so it blocks all writes to it and deadlocks two deletes running at once.
+
+/** Splits ids into lists short enough for one `IN (...)`. */
+function idChunks(ids: string[], size = 1000) {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) chunks.push(ids.slice(i, i + size));
+  return chunks;
+}
 
 /** Deletes the test cases matching `where` with their steps, Gherkin scenarios, custom field values, audit log and executions. */
 async function deleteTestCasesWhere(tx: Transaction, where: SQL) {
-  const caseIds = tx.select({ id: testCases.id }).from(testCases).where(where);
-  await tx.delete(testExecutions).where(inArray(testExecutions.testCaseId, caseIds));
-  await tx.delete(testSteps).where(inArray(testSteps.testCaseId, caseIds));
-  await tx.delete(gherkinScenarios).where(inArray(gherkinScenarios.testCaseId, caseIds));
-  await tx.delete(testCaseCustomFieldValues).where(inArray(testCaseCustomFieldValues.testCaseId, caseIds));
-  await tx.delete(testCaseAuditLog).where(inArray(testCaseAuditLog.testCaseId, caseIds));
-  await tx.delete(testCases).where(where);
+  const rows = await tx.select({ id: testCases.id }).from(testCases).where(where).for("update");
+  for (const ids of idChunks(rows.map((row) => row.id))) {
+    await tx.delete(testExecutions).where(inArray(testExecutions.testCaseId, ids));
+    await tx.delete(testSteps).where(inArray(testSteps.testCaseId, ids));
+    await tx.delete(gherkinScenarios).where(inArray(gherkinScenarios.testCaseId, ids));
+    await tx.delete(testCaseCustomFieldValues).where(inArray(testCaseCustomFieldValues.testCaseId, ids));
+    await tx.delete(testCaseAuditLog).where(inArray(testCaseAuditLog.testCaseId, ids));
+    await tx.delete(testCases).where(inArray(testCases.id, ids));
+  }
 }
 
 /** Deletes the test runs matching `where` with their executions and public report links. */
 async function deleteTestRunsWhere(tx: Transaction, where: SQL) {
-  const runIds = tx.select({ id: testRuns.id }).from(testRuns).where(where);
-  await tx.delete(testExecutions).where(inArray(testExecutions.testRunId, runIds));
-  // Its public report link must stop working
-  await tx.delete(reportShares).where(inArray(reportShares.testRunId, runIds));
-  await tx.delete(testRuns).where(where);
+  const rows = await tx.select({ id: testRuns.id }).from(testRuns).where(where).for("update");
+  for (const ids of idChunks(rows.map((row) => row.id))) {
+    await tx.delete(testExecutions).where(inArray(testExecutions.testRunId, ids));
+    // Its public report link must stop working
+    await tx.delete(reportShares).where(inArray(reportShares.testRunId, ids));
+    await tx.delete(testRuns).where(inArray(testRuns.id, ids));
+  }
 }
 
 // ===== Folders =====
