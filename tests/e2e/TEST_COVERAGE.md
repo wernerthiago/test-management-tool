@@ -115,6 +115,21 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 
 ---
 
+# Projects - Test Coverage
+
+**Test File**: `tests/e2e/projects.spec.ts` · **Page Object**: `ProjectSelectionPage.ts` (`projectCard(name)`, `deleteProject(name)`, `projectDeletedToast`)
+
+`beforeEach` creates a user and a project, fills the project with `utils.seedProjectContent` (one row in every table that belongs to a project: folder, custom field, reporter token, a test case with a step, Gherkin scenario, custom field value and audit log entry, and a test run with an execution of it and a public report link) and signs in; `afterEach` deletes the projects (`utils.deleteProjectData`) and the user. Projects are deleted through the trash button on the project card.
+
+Database checks use `utils.countOwnedRows('project' | 'testCase' | 'testRun' | 'folder' | 'customField', id)`, which counts the rows that point at that id in each table directly, not through a join, so rows a delete left behind are counted. `utils.ownedRowCounts(kind, n)` is the expected result with `n` rows in every table.
+
+| Test | Behavior verified |
+|------|-------------------|
+| should delete the project with its test cases, test runs, executions and settings | Success toast, the card disappears, and no row of the project, its test case (steps, scenario, field values, audit log, executions) or its test run (executions, report link) is left |
+| should leave the data of other projects untouched | After deleting one project, a second seeded project still has one row in every table |
+
+---
+
 # Run Reports: HTML Export and Public Links - Test Coverage
 
 **Test File**: `tests/e2e/sharing.spec.ts` · **Page Objects**: `TestRunDetailPage.ts` (Export menu, Share dialog), `PublicReportPage.ts` (the public report)
@@ -139,21 +154,6 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 | should export the run as a self-contained HTML file | Export > HTML report downloads `TR-7_Nightly.html` containing the results and no scripts, stylesheets or remote resources |
 
 **Not covered by E2E**: `PUBLIC_SHARE_LINKS=false` (the suite starts one app with fixed settings; the switch is unit tested), the rate limit on `/share`, and the clipboard copy button.
-
----
-
-# Projects - Test Coverage
-
-**Test File**: `tests/e2e/projects.spec.ts` · **Page Object**: `ProjectSelectionPage.ts` (`projectCard(name)`, `deleteProject(name)`, `projectDeletedToast`)
-
-`beforeEach` creates a user and a project, fills the project with `utils.seedProjectContent` (one row in every table that belongs to a project: folder, custom field, reporter token, a test case with a step, Gherkin scenario, custom field value and audit log entry, and a test run with an execution of it and a public report link) and signs in; `afterEach` deletes the projects (`utils.deleteProjectData`) and the user. Projects are deleted through the trash button on the project card.
-
-Database checks use `utils.countOwnedRows('project' | 'testCase' | 'testRun' | 'folder' | 'customField', id)`, which counts the rows that point at that id in each table directly, not through a join, so rows a delete left behind are counted. `utils.ownedRowCounts(kind, n)` is the expected result with `n` rows in every table.
-
-| Test | Behavior verified |
-|------|-------------------|
-| should delete the project with its test cases, test runs, executions and settings | Success toast, the card disappears, and no row of the project, its test case (steps, scenario, field values, audit log, executions) or its test run (executions, report link) is left |
-| should leave the data of other projects untouched | After deleting one project, a second seeded project still has one row in every table |
 
 ---
 
@@ -186,7 +186,7 @@ Database checks use `utils.countOwnedRows('project' | 'testCase' | 'testRun' | '
 This document section provides complete coverage for the Test Runs feature (`/test-runs` and `/test-runs/:id`). All tests follow best practices: atomic, independent, use Page Object Model, and handle their own test data lifecycle.
 
 ### Current Status
-- **Total Tests**: 44 tests (39 run, 5 skipped)
+- **Total Tests**: 45 tests (40 run, 5 skipped)
 - **Pass Rate**: 100% ✅
 - **Execution Time**: ~90 seconds (estimated)
 - **Coverage Level**: ~95% of core functionality

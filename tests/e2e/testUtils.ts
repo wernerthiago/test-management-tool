@@ -358,23 +358,6 @@ export async function deleteProjectData(projectId: string) {
   await conn.end();
 }
 
-/** Inserts a public report link for a run (as the Share dialog would) and returns its path, e.g. /share/runs/qls_... */
-export async function createReportShare({ testRunId, projectId, expiresAt }: { testRunId: string; projectId: string; expiresAt?: Date }) {
-  const crypto = await import('crypto');
-  const token = 'qls_' + crypto.randomBytes(32).toString('base64url');
-  const conn = await connect();
-  await conn.query('INSERT INTO reportShares (id, testRunId, projectId, token, createdBy, expiresAt) VALUES (?, ?, ?, ?, ?, ?)', [nanoid(), testRunId, projectId, token, 'e2e', expiresAt ?? null]);
-  await conn.end();
-  return `/share/runs/${token}`;
-}
-
-export async function getReportShareByRun(testRunId: string) {
-  const conn = await connect();
-  const [rows] = await conn.query('SELECT token, expiresAt, lastViewedAt FROM reportShares WHERE testRunId = ?', [testRunId]);
-  await conn.end();
-  return (rows as Array<{ token: string; expiresAt: Date | null; lastViewedAt: Date | null }>)[0] ?? null;
-}
-
 /**
  * Fills a project with one row in every table that belongs to it: a folder, a custom field, a reporter token,
  * a test case (in no folder) with a step, a Gherkin scenario, a value for the custom field and an audit log entry,
@@ -432,6 +415,23 @@ export async function countOwnedRows(owner: Owner, id: string) {
 /** The countOwnedRows result with n rows in every table (seedProjectContent leaves 1 of each). */
 export function ownedRowCounts(owner: Owner, n: number) {
   return Object.fromEntries(Object.keys(OWNED_ROWS[owner]).map((table) => [table, n]));
+}
+
+/** Inserts a public report link for a run (as the Share dialog would) and returns its path, e.g. /share/runs/qls_... */
+export async function createReportShare({ testRunId, projectId, expiresAt }: { testRunId: string; projectId: string; expiresAt?: Date }) {
+  const crypto = await import('crypto');
+  const token = 'qls_' + crypto.randomBytes(32).toString('base64url');
+  const conn = await connect();
+  await conn.query('INSERT INTO reportShares (id, testRunId, projectId, token, createdBy, expiresAt) VALUES (?, ?, ?, ?, ?, ?)', [nanoid(), testRunId, projectId, token, 'e2e', expiresAt ?? null]);
+  await conn.end();
+  return `/share/runs/${token}`;
+}
+
+export async function getReportShareByRun(testRunId: string) {
+  const conn = await connect();
+  const [rows] = await conn.query('SELECT token, expiresAt, lastViewedAt FROM reportShares WHERE testRunId = ?', [testRunId]);
+  await conn.end();
+  return (rows as Array<{ token: string; expiresAt: Date | null; lastViewedAt: Date | null }>)[0] ?? null;
 }
 
 export async function createFolder({ projectId, name, parentId }: { projectId: string; name: string; parentId?: string }) {

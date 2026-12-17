@@ -98,7 +98,7 @@ export async function updateProject(id: string, data: Partial<InsertProject>) {
   await db.update(projects).set(data).where(eq(projects.id, id));
 }
 
-/** Deletes a project and everything in it: runs, test cases (with what hangs off them), folders, custom fields and reporter tokens. */
+/** Deletes a project and everything in it: runs, test cases (with what hangs off them), folders, custom fields, reporter tokens and report links. */
 export async function deleteProject(id: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -380,7 +380,7 @@ export async function updateTestRun(id: string, data: Partial<InsertTestRun>) {
   await db.update(testRuns).set(data).where(eq(testRuns.id, id));
 }
 
-/** Deletes a test run with its executions. */
+/** Deletes a test run with its executions and public report link. */
 export async function deleteTestRun(id: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -420,7 +420,7 @@ export async function getTestExecutionsByRun(testRunId: string) {
 
 /**
  * Everything the HTML report of a run shows. Null when the run or its project no longer exists
- * (deleting a project leaves its runs behind, and those must not be reachable through a report link).
+ * (deleting a project deletes its runs too; checking the project as well keeps a stray run unreachable through a report link).
  */
 export async function getRunReportData(testRunId: string) {
   const db = await getDb();
