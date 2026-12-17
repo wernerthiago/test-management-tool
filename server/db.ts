@@ -415,8 +415,15 @@ export async function getTestExecutionsByRun(testRunId: string) {
     .from(testExecutions)
     .leftJoin(testCases, eq(testExecutions.testCaseId, testCases.id))
     .where(eq(testExecutions.testRunId, testRunId))
-    // In case order, as the HTML report lists them (ids are random, so the table order alone would be arbitrary)
-    .orderBy(asc(testCases.testCaseNumber), asc(testExecutions.executedAt));
+    // In case order, as the HTML report lists them (ids are random, so the table order alone would be arbitrary).
+    // A case with several results in one upload (browsers, devices) lists them by their comment, which names the browser
+    // or device, and the id keeps even that order stable
+    .orderBy(
+      asc(testCases.testCaseNumber),
+      asc(testExecutions.executedAt),
+      asc(testExecutions.comment),
+      asc(testExecutions.id)
+    );
   return results;
 }
 
@@ -445,7 +452,7 @@ export async function getRunReportData(testRunId: string) {
     .from(testExecutions)
     .leftJoin(testCases, eq(testExecutions.testCaseId, testCases.id))
     .where(eq(testExecutions.testRunId, testRunId))
-    .orderBy(asc(testCases.testCaseNumber));
+    .orderBy(asc(testCases.testCaseNumber), asc(testExecutions.comment), asc(testExecutions.id));
   const projectFolders = await getFoldersByProject(run.projectId);
   return { project, run, executions, folders: projectFolders };
 }

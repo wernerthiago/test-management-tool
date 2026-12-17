@@ -1,7 +1,8 @@
 /**
  * Sends real automation results to a QualityLoom instance, through the same code users run:
- * - Playwright: runs the browser tests in tests/reporters/playwright (pass, fail, retry, timeout, skip) against the
- *   instance's sign-in page, with integrations/playwright/qualityloom-reporter.ts (needs Playwright's Chromium)
+ * - Playwright: runs the browser tests in tests/reporters/playwright (pass, fail, retry, timeout, skip, describe
+ *   blocks, a second project) against the instance's sign-in page, with integrations/playwright/qualityloom-reporter.ts
+ *   (needs Playwright's Chromium)
  * - Maestro: runs the web flows in tests/reporters/maestro/flows against the same page when Maestro is installed, and
  *   uploads the JUnit report it writes to /api/maestro/report. Without Maestro, or given a report file, it uploads
  *   that file instead (default: the hand-written tests/reporters/maestro/report.xml)

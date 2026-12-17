@@ -264,6 +264,16 @@ export class TestRunDetailPage {
     });
   }
 
+  /**
+   * Expands an execution's details and returns them, error and comment. `nth` picks among the rows of a case with
+   * several results in the run (the same test in several browsers), in table order.
+   */
+  async openExecutionDetails(testCaseNumber: number, nth = 0): Promise<Locator> {
+    const row = this.executionRow(testCaseNumber).nth(nth);
+    await row.getByTestId('execution-details-toggle').click();
+    return row.getByTestId('execution-details');
+  }
+
   /** Expands an execution's details and returns its error message (assert with toHaveText / toContainText). */
   async openExecutionError(testCaseNumber: number): Promise<Locator> {
     const row = this.executionRow(testCaseNumber);

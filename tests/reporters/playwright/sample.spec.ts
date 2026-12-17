@@ -1,8 +1,8 @@
 import { test, expect } from "@playwright/test";
 
 // Browser tests of the sign-in page of the QualityLoom these results are sent to (baseURL is QUALITYLOOM_URL), one
-// per kind of result. The TC-1 to TC-3 links need those cases in the project; without them the tests are matched by
-// title instead, and the reporter prints a warning.
+// per kind of result and of matching. The TC-1 to TC-3 links need those cases in the project; without them the tests
+// are matched by title instead, and the reporter prints a warning.
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/login");
@@ -59,4 +59,40 @@ test("Sign-in page welcomes returning users", async ({ page }) => {
 test("Sign-in works in Safari", async ({ page, browserName }) => {
   test.skip(browserName !== "webkit", "Safari only; the sample runs Chromium");
   await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
+});
+
+// Runs in both projects, so its case gets two results, each noting its project. Fails on purpose on the phone only,
+// where the form fills the screen
+test(
+  "Sign-in form takes at most half the screen width",
+  { tag: "@mobile" },
+  async ({ page }) => {
+    const form = await page.locator("form").boundingBox();
+    expect(form!.width).toBeLessThanOrEqual(page.viewportSize()!.width / 2);
+  }
+);
+
+// The same title in two describe blocks: two cases, "Email or username field › is required" and
+// "Password field › is required", not one case with two results
+test.describe("Email or username field", () => {
+  test("is required", async ({ page }) => {
+    await expect(page.getByLabel("Email or username")).toHaveAttribute(
+      "required"
+    );
+  });
+});
+
+test.describe("Password field", () => {
+  test("is required", async ({ page }) => {
+    await expect(page.getByLabel("Password")).toHaveAttribute("required");
+  });
+
+  // Goes to a case titled just "hides what is typed" if the project has one (earlier versions of the reporter
+  // created cases without the describe blocks), since no other test has that title
+  test("hides what is typed", async ({ page }) => {
+    await expect(page.getByLabel("Password")).toHaveAttribute(
+      "type",
+      "password"
+    );
+  });
 });
