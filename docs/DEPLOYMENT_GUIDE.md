@@ -51,13 +51,13 @@ Nothing else is required: no file storage (S3), no email service, no identity pr
 | Logs / metrics | Plain text on stdout/stderr; no access log, no metrics endpoint ([Logging and Monitoring](#logging-and-monitoring)) |
 
 **Known limitations to plan around** (details in [Security Notes](#security-notes)):
-- `POST /api/playwright/report` requires a per-project API token (`Authorization: Bearer qlt_...`), created by users in the project's Settings > Playwright Reporter; tokens are stored hashed and can be revoked there.
+- `POST /api/playwright/report` and `POST /api/maestro/report` (automation results) require a per-project API token (`Authorization: Bearer qlt_...`), created by users in the project's Settings > Automation; tokens are stored hashed and can be revoked there.
 - Any signed-in user can publish a test run's report as a public link (`GET /share/runs/<token>`), readable without signing in by anyone who can reach the URL. Set `PUBLIC_SHARE_LINKS=false` if your data must never leave the login ([Configuration](#configuration)).
 - Sessions are not revoked on logout or password change; only rotating `JWT_SECRET` revokes them (for everyone).
 - No per-project permissions; every signed-in user can access every project.
 - The login rate limiter is in memory per instance.
 
-**Networking:** CI pipelines that send Playwright results must reach the URL. If QualityLoom is only reachable inside the company network, GitHub-hosted runners cannot reach it; use self-hosted runners inside the network, or expose that endpoint deliberately.
+**Networking:** CI pipelines that send Playwright or Maestro results must reach the URL. If QualityLoom is only reachable inside the company network, GitHub-hosted runners cannot reach it; use self-hosted runners inside the network, or expose that endpoint deliberately.
 
 Public report links work only for people who can reach the URL. The link uses the host name the user's browser had when creating it. If the app is internal but you want links to open from outside, expose just `GET /share/runs/*` (the page is self-contained: it loads no scripts, styles or images from the app) under the same host name.
 
@@ -255,7 +255,7 @@ Test restores regularly, and always take a backup before an upgrade.
 
 - Terminate HTTPS at the proxy or ingress.
 - Forward `X-Forwarded-For` and `X-Forwarded-Proto`, and set `TRUST_PROXY` to the number of hops (see [Configuration](#configuration)).
-- Allow request bodies up to 50 MB: Playwright report uploads can be large, and nginx's default of 1 MB causes `413` errors.
+- Allow request bodies up to 50 MB: Playwright and Maestro report uploads can be large, and nginx's default of 1 MB causes `413` errors.
 - Add security headers at the proxy. The app sets none (no HSTS, CSP or `X-Frame-Options`).
 
 nginx example (TLS certificate configuration omitted):
@@ -317,7 +317,7 @@ QualityLoom has local accounts only (email or username + password at `/login`). 
 
 - Set `INITIAL_ADMIN_PASSWORD` before the first start of any non-local deployment; otherwise whoever reaches the URL first can sign in as `admin` / `admin`.
 - Keep `JWT_SECRET` in a secret manager; it signs all sessions.
-- `POST /api/playwright/report` accepts only valid project API tokens (401 otherwise; 403 for another project's data). Tokens do not expire: store them in the CI secret store and revoke unused ones in Settings. The endpoint has no rate limit of its own; apply one at the proxy if needed.
+- `POST /api/playwright/report` and `POST /api/maestro/report` accept only valid project API tokens (401 otherwise; 403 for another project's data); the Maestro endpoint checks the token before reading the body. Tokens do not expire: store them in the CI secret store and revoke unused ones in Settings. The endpoints have no rate limit of their own; apply one at the proxy if needed. Uploads to one project take turns through a MySQL named lock (`GET_LOCK`, on a connection of their own outside the app's pool) so test case and run numbers stay unique; an upload that waits over a minute gets `503` and can be retried. Maestro's XML is parsed without DTD or external entity support, and reports containing a DOCTYPE are refused.
 - Public report links (`GET /share/runs/<token>`) are read-only and need no login. The token is 256 bits of randomness and is stored as is in `reportShares`, so anyone with read access to the database can open every shared report (they can read the run data directly anyway). The report shows project and run names, test case titles, statuses, error messages and comments; error messages from automation can contain internal host names or stack traces. Links last until a user disables or replaces them, their optional expiry passes, or the run or project is deleted. The page is served with a strict Content Security Policy (no scripts), `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, and is rate limited to 120 requests per minute per client IP and instance. `PUBLIC_SHARE_LINKS=false` turns the feature off.
 - Sessions are not revoked on password change.
 - No per-project permissions.
@@ -440,7 +440,7 @@ Any platform that builds a `Dockerfile` and provides MySQL works; the same confi
 - [ ] Secret with `DATABASE_URL`, `JWT_SECRET`, `INITIAL_ADMIN_PASSWORD`
 - [ ] `TRUST_PROXY` set to the number of proxy hops
 - [ ] Proxy/ingress: TLS, forwarded headers, 50 MB body limit, security headers
-- [ ] Network access to `POST /api/playwright/report` restricted to CI networks/VPN
+- [ ] Network access to `POST /api/playwright/report` and `POST /api/maestro/report` restricted to CI networks/VPN
 - [ ] Public report links decided: keep them (and expose `/share/runs/*` if the app is internal but links must open from outside) or set `PUBLIC_SHARE_LINKS=false`
 - [ ] Automated database backups configured and a restore tested
 
@@ -448,7 +448,7 @@ Any platform that builds a `Dockerfile` and provides MySQL works; the same confi
 - [ ] `/health` and `/health/ready` return 200 through the proxy
 - [ ] Signed in as `admin` and set a new password
 - [ ] Users created in `/admin`
-- [ ] CI runners can reach `POST /api/playwright/report`
+- [ ] CI runners can reach `POST /api/playwright/report` / `POST /api/maestro/report` (try it with `pnpm test:reporters --dry-run`, see the README)
 - [ ] Alerts on readiness failures and restarts
 
 ---
@@ -471,13 +471,13 @@ Startup errors visible in the logs:
 
 **Readiness returns 503:** `/health/ready` could not run `SELECT 1` within 2 s. The database is unreachable, overloaded or out of connections (check `max_connections` against replicas × `connectionLimit`). The process itself is fine; `/health` stays 200.
 
-**413 on Playwright report upload:** the proxy's body limit is too small. Set `client_max_body_size 50m;` (nginx) or the ingress equivalent.
+**413 on a Playwright or Maestro report upload:** the proxy's body limit is too small. Set `client_max_body_size 50m;` (nginx) or the ingress equivalent.
 
 **Login blocked for everyone (rate limit):** behind a proxy without `TRUST_PROXY`, all users share the proxy's IP. Set `TRUST_PROXY` to the number of hops. If the admin password is lost, another admin can reset it in `/admin`.
 
 **Branding does not change:** `VITE_APP_TITLE`/`VITE_APP_LOGO` are build args; rebuild the image with `--build-arg`.
 
-**Playwright results not arriving:** check that the CI runner can reach the app URL (internal-only hosting is not reachable from GitHub-hosted runners) and check the reporter's log line: `401` means `QUALITYLOOM_TOKEN` is missing, wrong or revoked (create a new one in Settings > Playwright Reporter); `403` means the token belongs to another project or the project was deleted.
+**Playwright or Maestro results not arriving:** check that the CI runner can reach the app URL (internal-only hosting is not reachable from GitHub-hosted runners) and check the reporter's log line (Playwright) or curl's output (Maestro): `401` means `QUALITYLOOM_TOKEN` is missing, wrong or revoked (create a new one in Settings > Automation); `403` means the token belongs to another project or the project was deleted; `400` names what is wrong with the report; `415` means the Maestro upload lacked `Content-Type: application/xml`. Running the pipeline once with `QUALITYLOOM_DRY_RUN=true` (Playwright) or `?dryRun=true` (Maestro) shows how results would be matched without recording anything.
 
 ---
 

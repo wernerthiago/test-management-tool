@@ -19,11 +19,14 @@ This document provides a complete overview of the e2e test coverage for QualityL
 | Test Runs | 45 (5 skipped) | ✅ Passing | ~95% | `testruns.spec.ts` |
 | Authentication | 7 | ✅ Passing | Login, first-login password change, sign out | `auth.spec.ts` |
 | Admin Panel | 9 | ✅ Passing | Users, roles, temporary passwords | `admin.spec.ts` |
-| Reporter API tokens | 6 | ✅ Passing | Token auth on `/api/playwright/report`, create/revoke in Settings | `reporter.spec.ts` |
+| Playwright reporter | 11 | ✅ Passing | Token auth on `/api/playwright/report`, create/revoke in Settings, validation, dry run, a real `playwright test` run through the reporter, reporter download | `reporter.spec.ts` |
+| Maestro results | 9 | ✅ Passing | `/api/maestro/report`: the documented CI upload step, status mapping and linking, token, content type, malformed XML and DOCTYPE rejection, dry run, simultaneous uploads, Settings | `maestro.spec.ts` |
 | Run reports (HTML export, public links) | 14 | ✅ Passing | HTML export, public `/share/runs/:token` links: create, replace, disable, expiry, cleanup, escaping, headers | `sharing.spec.ts` |
-| **Total** | **114** (108 run, 6 skipped) | ✅ | - | - |
+| **Total** | **128** (122 run, 6 skipped) | ✅ | - | - |
 
 The HTML report renderer and the share-link helpers also have unit tests (`pnpm test`): `server/reports/runReport.test.ts` (escaping of every field, self-contained output, row order, totals, folder paths, file names, durations) and `server/reports/shareLinks.test.ts` (token shape, expiry, the `PUBLIC_SHARE_LINKS` switch).
+
+Result ingestion has unit tests too: `server/ingest/plan.test.ts` (matching order: reference, TC-n in the title, exact title, creation; warnings; cleaning and truncation of titles, messages and durations) and `server/ingest/junit.test.ts` (the sample Maestro report, Maestro statuses, `<failure>`/`<error>`/`<skipped>` from other JUnit producers, properties, several devices or suites, and rejected uploads: DOCTYPE, malformed XML, other XML, empty, too many cases).
 
 ---
 
@@ -67,11 +70,11 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 
 ---
 
-# Playwright Reporter API Tokens - Test Coverage
+# Playwright Reporter - Test Coverage
 
-**Test File**: `tests/e2e/reporter.spec.ts` · **Page Object**: `ReporterSettingsPage.ts`
+**Test File**: `tests/e2e/reporter.spec.ts` · **Page Object**: `ReporterSettingsPage.ts` (Settings > Automation) · **Runner**: `reporterSamples.ts`
 
-`beforeEach` creates a user and project and signs in; `afterEach` deletes the project with its runs, cases and tokens (`utils.deleteProjectData`). API calls go straight to `POST /api/playwright/report` through `page.request`.
+`beforeEach` creates a user and project and signs in; `afterEach` deletes the project with its runs, cases and tokens (`utils.deleteProjectData`). API calls go straight to `POST /api/playwright/report` through `page.request`. The "real run" tests run `npx playwright test` on `tests/reporters/playwright` (one passing test linked by title, tag and annotation each, an assertion failure, a test that passes on retry, a timeout, a skip) with `integrations/playwright/qualityloom-reporter.ts`, the file Settings shows.
 
 | Test | Behavior verified |
 |------|-------------------|
@@ -81,6 +84,33 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 | should reject a token used for a different project | `403` when the body's `projectId` is another project; nothing stored there |
 | should create a token that is shown once and works for reporting | Token shown once in the dialog, only its prefix in the table, and it authenticates a report |
 | should reject reports once the token is revoked | Revoked token disappears from the table and is rejected with `401` |
+| should reject a report with an invalid result and record nothing | `400` naming the field (`results.0.status`), no run created |
+| should show how results would be matched without recording anything on a dry run | `?dryRun=true` answers with each result's case (`TC-1` by title, `null` for a new case) and creates no run or case |
+| should record a real Playwright run sent by the QualityLoom reporter | The reporter logs `Recorded 7 results as TR-1`; the run holds 7 executions with the right statuses (retried test once, as passed; timeout as failed), TC-1..3 linked by title, tag and annotation, error messages without colour codes, durations, and Type = automated on every case |
+| should only print the matches when the reporter runs with QUALITYLOOM_DRY_RUN | The reporter prints the would-be matches and warnings for missing TC-2/TC-3; nothing is recorded |
+| should offer the reporter for download, defaulting to this server's address | Settings > Automation downloads `qualityloom-reporter.ts` with `DEFAULT_URL` set to the server's address |
+
+---
+
+# Maestro Results - Test Coverage
+
+**Test File**: `tests/e2e/maestro.spec.ts` · **Page Object**: `ReporterSettingsPage.ts` (Settings > Automation) · **Runner**: `reporterSamples.ts`
+
+`beforeEach` creates a user and project and signs in; `afterEach` deletes the project with everything in it. Uploads go to `POST /api/maestro/report`, either through `page.request` or, for the main test, by running the "Upload results to QualityLoom" step of `integrations/maestro/github-actions.yml` with `bash` and `curl` on `tests/reporters/maestro/report.xml` (a report in the format Maestro's JUnit reporter writes: `status` attribute, `<failure>` text, `<properties>`, `device`).
+
+| Test | Behavior verified |
+|------|-------------------|
+| should record a Maestro report uploaded by the documented CI step | The step exits `0`; run "Maestro main #42" from `maestro-reporter` with the device in its description; SUCCESS/ERROR/WARNING/CANCELED become passed/failed/passed/not run with durations; TC-1..3 linked by `testCaseId` property, `junitId` and name; the failure text is the error message, the warning a comment; new cases are automated, Type = automated, `priority` property applied |
+| should reject an upload without a token | `401`, no run created |
+| should reject a token used for a different project | `403` when `?projectId=` names another project |
+| should explain the content type when the report is not sent as XML | A form-encoded body (curl's default) gets `415` explaining `Content-Type: application/xml` |
+| should reject malformed XML and record nothing | `400` with the line and column, no run created |
+| should reject XML with a DOCTYPE | `400` (no entity expansion), no run created |
+| should show how flows would be matched without recording anything on a dry run | `?dryRun=true` answers with matches and warnings for missing TC-2/TC-3, records nothing |
+| should give simultaneous uploads distinct run and case numbers | Three Maestro and three Playwright uploads at once: runs TR-1..6, and the three new titles created once (TC-1..3) |
+| should show the Maestro endpoint and CI workflow for this server in Settings | Settings > Automation shows the endpoint and the workflow with `QUALITYLOOM_URL` set to the server's address |
+
+**Not covered by E2E**: running Maestro itself (it needs a device or emulator); the sample report follows Maestro's JUnit reporter source. Lock timeouts (`503`) and the 10,000-result limit are not exercised end to end; the limit is unit tested.
 
 ---
 
