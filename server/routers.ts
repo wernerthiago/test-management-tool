@@ -11,6 +11,9 @@ import { apiTokenDisplayPrefix, generateApiToken, hashApiToken } from "./utils/a
 import { generateShareToken, publicShareLinksEnabled, renderRunReportById, toShareInfo } from "./reports/shareLinks";
 
 const roleSchema = z.enum(["admin", "user"]);
+const TEAM_NOT_FOUND_MSG = "Team not found";
+const TEAM_HAS_PROJECTS_MSG =
+  "This team still has projects. Delete them or move them to another team before deleting the team.";
 const temporaryPasswordSchema = z.string().min(8, "Temporary password must be at least 8 characters");
 
 /** Refuses changes that would leave QualityLoom without any admin. */
@@ -139,6 +142,53 @@ export const appRouter = router({
       }),
   }),
 
+  /** Teams group projects on the landing page; they grant no permissions. */
+  teams: router({
+    list: protectedProcedure.query(async () => db.getAllTeams()),
+
+    create: protectedProcedure
+      .input(
+        z.object({
+          name: z.string().trim().min(1, "Team name is required").max(255),
+          description: z.string().trim().max(5000).optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const team = { id: nanoid(), name: input.name, description: input.description || null, createdBy: ctx.user.id };
+        await db.createTeam(team);
+        return team;
+      }),
+
+    update: protectedProcedure
+      .input(
+        z.object({
+          id: z.string(),
+          name: z.string().trim().min(1, "Team name is required").max(255).optional(),
+          description: z.string().trim().max(5000).optional(),
+        })
+      )
+      .mutation(async ({ input }) => {
+        if (!(await db.getTeamById(input.id))) {
+          throw new TRPCError({ code: "NOT_FOUND", message: TEAM_NOT_FOUND_MSG });
+        }
+        await db.updateTeam(input.id, {
+          name: input.name,
+          description: input.description === undefined ? undefined : input.description || null,
+        });
+        return { success: true } as const;
+      }),
+
+    /** Refused while the team has projects: they must be deleted or moved to another team first. */
+    delete: protectedProcedure
+      .input(z.object({ id: z.string() }))
+      .mutation(async ({ input }) => {
+        if ((await db.deleteTeam(input.id)) === "has_projects") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: TEAM_HAS_PROJECTS_MSG });
+        }
+        return { success: true } as const;
+      }),
+  }),
+
   projects: router({
     list: protectedProcedure.query(async () => {
       return await db.getAllProjects();
@@ -149,6 +199,7 @@ export const appRouter = router({
         z.object({
           name: z.string().min(1).max(255),
           description: z.string().optional(),
+          teamId: z.string().nullable().optional(), // null or omitted: no team
         })
       )
       .mutation(async ({ ctx, input }) => {
@@ -157,9 +208,12 @@ export const appRouter = router({
           id: projectId,
           name: input.name,
           description: input.description || null,
+          teamId: input.teamId || null,
           createdBy: ctx.user.id,
         };
-        const createdProject = await db.createProject(project);
+        if (!(await db.createProject(project))) {
+          throw new TRPCError({ code: "NOT_FOUND", message: TEAM_NOT_FOUND_MSG });
+        }
         
         // Create default custom fields for the project
         await db.createCustomField({
@@ -180,7 +234,7 @@ export const appRouter = router({
           isRequired: false,
         });
         
-        return createdProject;
+        return project;
       }),
 
     get: protectedProcedure
@@ -195,11 +249,14 @@ export const appRouter = router({
           id: z.string(),
           name: z.string().min(1).max(255).optional(),
           description: z.string().optional(),
+          teamId: z.string().nullable().optional(), // null: move the project out of its team
         })
       )
       .mutation(async ({ input }) => {
-        const { id, ...data } = input;
-        await db.updateProject(id, data);
+        const { id, teamId, ...data } = input;
+        if (!(await db.updateProject(id, { ...data, teamId: teamId === undefined ? undefined : teamId || null }))) {
+          throw new TRPCError({ code: "NOT_FOUND", message: TEAM_NOT_FOUND_MSG });
+        }
         return { success: true };
       }),
 

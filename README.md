@@ -15,6 +15,7 @@ A modern, full-stack test management platform built with React, TypeScript, Node
 - Create and manage multiple test projects
 - Project-based organization with isolated data
 - Quick project switching
+- Group projects into **teams** on the landing page (grouping only: every user still sees every project)
 
 **Test Case Management**
 - Create, read, update, and delete test cases with **TC-#** identifiers
@@ -159,6 +160,15 @@ For detailed local setup instructions, see **[LOCAL_SETUP.md](LOCAL_SETUP.md)**.
 2. Enter project name and optional description
 3. Click **Create Project**
 4. Click **Open** to start working with your project
+
+### Grouping Projects into Teams
+
+1. On the landing page, click **Create Team** and enter a name and optional description
+2. Click **Add project** in a team's section to create a project in it, or pick the team in the **Create New Project** dialog
+3. To move a project to another team, or out of its team, use the move button on the project card
+4. A team can only be deleted once it has no projects: delete its projects or move them to another team first
+
+Teams only organize the landing page. They do not restrict access: every user can open every project.
 
 ### Managing Test Cases
 
@@ -332,7 +342,8 @@ It exits with an error if an upload fails. The E2E suite runs the same samples (
 The application uses the following main tables:
 
 - **users**: Accounts, roles and password hashes
-- **projects**: Test projects
+- **teams**: Groups of projects on the landing page
+- **projects**: Test projects (each in at most one team)
 - **folders**: Test case organization (suites/sections)
 - **testCases**: Test case definitions with TC-# identifiers
 - **testSteps**: Manual test steps
@@ -421,7 +432,8 @@ The application uses tRPC for type-safe API communication. Main routers:
 
 - **auth**: Current user, logout, change own password
 - **admin**: User management (admins only)
-- **projects**: Project CRUD operations
+- **teams**: Team CRUD operations (a team with projects cannot be deleted)
+- **projects**: Project CRUD operations, including moving a project between teams
 - **testCases**: Test case management
 - **testRuns**: Test run management and execution, HTML report export
 - **reportShares**: Public report links of test runs (get, create/replace, revoke)
@@ -521,6 +533,7 @@ For issues, questions, or contributions:
 - ✅ PDF export for test runs
 - ✅ HTML run reports with public share links
 - ✅ Folder organization
+- ✅ Teams grouping projects
 - ✅ Dashboard with statistics
 - ✅ Password login with admin panel and Admin/User roles
 
