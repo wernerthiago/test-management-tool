@@ -865,6 +865,7 @@ export default function TestCases() {
                               <Button
                                 variant="ghost"
                                 size="icon"
+                                data-testid="tc-delete-testcase"
                                 onClick={() => handleDelete(tc.id, tc.title)}
                               >
                                 <TrashIcon className="h-4 w-4" />
@@ -932,6 +933,7 @@ export default function TestCases() {
                         <Button
                           variant="ghost"
                           size="icon"
+                          data-testid="tc-delete-testcase"
                           onClick={() => handleDelete(tc.id, tc.title)}
                         >
                           <TrashIcon className="h-4 w-4" />

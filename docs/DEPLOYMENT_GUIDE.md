@@ -169,6 +169,8 @@ In Kubernetes set `terminationGracePeriodSeconds` ≥ 15.
 
 Migrations are forward-only and some are destructive (they drop tables or columns). There are no down migrations.
 
+`0012_delete_orphaned_rows` deletes data on upgrade: the rows that deleting a project, test run or test case used to leave behind (test cases, runs, executions, steps and so on whose project, run or test case no longer exists). Users can no longer reach those rows, except one kind: executions of a deleted test case, which existing runs still listed as `TC-null` and counted in their statistics. They disappear from those runs. It changes no schema, so the previous release keeps working against it.
+
 **Upgrade:**
 1. Back up the database (see [Backups](#backups)).
 2. Build and deploy the new image. It migrates on start.

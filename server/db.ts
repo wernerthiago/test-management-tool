@@ -1,4 +1,4 @@
-import { eq, desc, and, sql } from "drizzle-orm";
+import { eq, desc, and, sql, inArray, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { nanoid } from "nanoid";
 import {
@@ -29,6 +29,7 @@ import {
 } from "../drizzle/schema";
 
 let _db: ReturnType<typeof drizzle> | null = null;
+type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>["transaction"]>[0]>[0];
 
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
@@ -93,12 +94,40 @@ export async function updateProject(id: string, data: Partial<InsertProject>) {
   await db.update(projects).set(data).where(eq(projects.id, id));
 }
 
+/** Deletes a project and everything in it: runs, test cases (with what hangs off them), folders, custom fields and reporter tokens. */
 export async function deleteProject(id: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.delete(projects).where(eq(projects.id, id));
-  // A deleted project's reporter tokens must stop working
-  await db.delete(apiTokens).where(eq(apiTokens.projectId, id));
+  await db.transaction(async (tx) => {
+    await deleteTestRunsWhere(tx, eq(testRuns.projectId, id));
+    await deleteTestCasesWhere(tx, eq(testCases.projectId, id));
+    await tx.delete(folders).where(eq(folders.projectId, id));
+    await tx.delete(customFields).where(eq(customFields.projectId, id));
+    // A deleted project's reporter tokens must stop working
+    await tx.delete(apiTokens).where(eq(apiTokens.projectId, id));
+    await tx.delete(projects).where(eq(projects.id, id));
+  });
+}
+
+// The schema has no foreign keys, so nothing cascades in MySQL: these helpers delete the dependent rows.
+// A new table that points at a test case or a test run must be added here.
+
+/** Deletes the test cases matching `where` with their steps, Gherkin scenarios, custom field values, audit log and executions. */
+async function deleteTestCasesWhere(tx: Transaction, where: SQL) {
+  const caseIds = tx.select({ id: testCases.id }).from(testCases).where(where);
+  await tx.delete(testExecutions).where(inArray(testExecutions.testCaseId, caseIds));
+  await tx.delete(testSteps).where(inArray(testSteps.testCaseId, caseIds));
+  await tx.delete(gherkinScenarios).where(inArray(gherkinScenarios.testCaseId, caseIds));
+  await tx.delete(testCaseCustomFieldValues).where(inArray(testCaseCustomFieldValues.testCaseId, caseIds));
+  await tx.delete(testCaseAuditLog).where(inArray(testCaseAuditLog.testCaseId, caseIds));
+  await tx.delete(testCases).where(where);
+}
+
+/** Deletes the test runs matching `where` with their executions. */
+async function deleteTestRunsWhere(tx: Transaction, where: SQL) {
+  const runIds = tx.select({ id: testRuns.id }).from(testRuns).where(where);
+  await tx.delete(testExecutions).where(inArray(testExecutions.testRunId, runIds));
+  await tx.delete(testRuns).where(where);
 }
 
 // ===== Folders =====
@@ -193,10 +222,11 @@ export async function updateTestCase(id: string, data: Partial<InsertTestCase>) 
   await db.update(testCases).set(data).where(eq(testCases.id, id));
 }
 
+/** Deletes a test case with its steps, Gherkin scenario, custom field values, audit log and its executions in every run. */
 export async function deleteTestCase(id: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.delete(testCases).where(eq(testCases.id, id));
+  await db.transaction((tx) => deleteTestCasesWhere(tx, eq(testCases.id, id)));
 }
 
 // ===== Test Steps =====
@@ -293,10 +323,11 @@ export async function updateTestRun(id: string, data: Partial<InsertTestRun>) {
   await db.update(testRuns).set(data).where(eq(testRuns.id, id));
 }
 
+/** Deletes a test run with its executions. */
 export async function deleteTestRun(id: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.delete(testRuns).where(eq(testRuns.id, id));
+  await db.transaction((tx) => deleteTestRunsWhere(tx, eq(testRuns.id, id)));
 }
 
 // ===== Test Executions =====
