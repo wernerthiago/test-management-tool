@@ -498,7 +498,9 @@ export async function getTestExecutionsByRun(testRunId: string) {
     })
     .from(testExecutions)
     .leftJoin(testCases, eq(testExecutions.testCaseId, testCases.id))
-    .where(eq(testExecutions.testRunId, testRunId));
+    .where(eq(testExecutions.testRunId, testRunId))
+    // In case order, as the HTML report lists them (ids are random, so the table order alone would be arbitrary)
+    .orderBy(asc(testCases.testCaseNumber), asc(testExecutions.executedAt));
   return results;
 }
 

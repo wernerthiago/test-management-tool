@@ -2,6 +2,7 @@ import { test, expect } from './fixtures';
 import { nanoid } from 'nanoid';
 import type { APIRequestContext } from '@playwright/test';
 import { ReporterSettingsPage } from './pages/ReporterSettingsPage';
+import { TestRunDetailPage } from './pages/TestRunDetailPage';
 import { runPlaywrightSample } from './reporterSamples';
 
 const RESULTS = [
@@ -127,47 +128,65 @@ test.describe('Playwright reporter API tokens', () => {
     expect(await utils.getTestCasesWithType(projectId)).toHaveLength(1);
   });
 
-  test('should record a real Playwright run sent by the QualityLoom reporter', async ({ utils }) => {
+  test('should record a real Playwright run sent by the QualityLoom reporter and show it on the run page', async ({ page, utils }) => {
     test.setTimeout(150_000);
-    for (const [caseNumber, title] of [[1, 'Login'], [2, 'Search'], [3, 'Profile']] as const) {
+    for (const [caseNumber, title] of [[1, 'Sign-in form'], [2, 'Account help'], [3, 'Sign-in prompt']] as const) {
       await utils.createTestCase({ projectId, caseNumber, title, createdBy: userId });
     }
     await utils.createCustomField({ projectId, name: 'Type', fieldType: 'dropdown', options: 'manual,automated' });
     const token = await utils.createApiTokenForProject(projectId);
 
+    // Browser tests of this server's sign-in page (tests/reporters/playwright), reported by the real reporter
     const { output } = await runPlaywrightSample({ baseUrl, token, runName: 'Sample suite' });
 
     expect(output).toContain(`[QualityLoom] Recorded 7 results as TR-1: ${baseUrl}/test-runs/`);
+    expect(output).not.toContain('[QualityLoom] Warning');
     const [run] = await utils.getTestRunsByProject(projectId);
     expect(run).toMatchObject({ runNumber: 1, name: 'Sample suite', createdBy: 'playwright-reporter', executions: 7 });
     const executions = await utils.getExecutionsByRun(run.id);
     expect(executions.map(e => [e.testCaseNumber, e.title, e.status])).toEqual([
-      [1, 'Login', 'passed'], // "TC-1" in the title
-      [2, 'Search', 'passed'], // @TC-2 tag
-      [3, 'Profile', 'passed'], // testCaseId annotation
-      [4, 'Sample: fails with an assertion error', 'failed'],
-      [5, 'Sample: passes on retry', 'passed'], // only the final attempt counts
-      [6, 'Sample: times out', 'failed'],
-      [7, 'Sample: skipped', 'skipped'],
+      [1, 'Sign-in form', 'passed'], // "TC-1" in the title
+      [2, 'Account help', 'passed'], // @TC-2 tag
+      [3, 'Sign-in prompt', 'passed'], // testCaseId annotation
+      [4, 'Sign-in page offers a password reset', 'failed'],
+      [5, 'Sign-in button is labelled', 'passed'], // flaky: only the final attempt counts
+      [6, 'Sign-in page welcomes returning users', 'failed'], // timed out
+      [7, 'Sign-in works in Safari', 'skipped'],
     ]);
     const failure = executions.find(e => e.testCaseNumber === 4)!;
-    expect(failure.errorMessage).toContain('the sample is meant to fail');
+    expect(failure.errorMessage).toContain("Locator: getByRole('link', { name: 'Reset your password' })");
+    expect(failure.errorMessage).toContain('Expected: visible');
     expect(failure.errorMessage).not.toContain('\u001b');
-    expect(executions.find(e => e.testCaseNumber === 6)!.errorMessage).toContain('Test timeout of 300ms exceeded');
+    expect(executions.find(e => e.testCaseNumber === 6)!.errorMessage).toContain('Test timeout of 3000ms exceeded');
     expect(executions.every(e => e.executedBy === 'playwright-reporter' && e.duration !== null)).toBe(true);
     expect((await utils.getTestCasesWithType(projectId)).map(c => c.type)).toEqual(Array(7).fill('automated'));
+
+    // What the team sees in QualityLoom
+    const runPage = new TestRunDetailPage(page);
+    await runPage.goto(run.id);
+    await expect(runPage.heading).toHaveText('TR-1 Sample suite');
+    await expect(runPage.totalCount).toHaveText('7');
+    await expect(runPage.passedCount).toHaveText('4');
+    await expect(runPage.failedCount).toHaveText('2');
+    await expect(runPage.executionCaseIds).toHaveText(executions.map(e => `TC-${e.testCaseNumber}`));
+    await expect(runPage.executionTitles).toHaveText(executions.map(e => e.title));
+    await expect(runPage.executionStatuses).toHaveText(['passed', 'passed', 'passed', 'failed', 'passed', 'failed', 'skipped']);
+    await expect(runPage.executionDurations).toHaveText(Array(7).fill(/\d/));
+    await expect(await runPage.openExecutionError(4)).toContainText("Locator: getByRole('link', { name: 'Reset your password' })");
+    await expect(await runPage.openExecutionError(6)).toContainText('Test timeout of 3000ms exceeded');
   });
 
   test('should only print the matches when the reporter runs with QUALITYLOOM_DRY_RUN', async ({ utils }) => {
     test.setTimeout(150_000);
-    await utils.createTestCase({ projectId, caseNumber: 1, title: 'Login', createdBy: userId });
+    await utils.createTestCase({ projectId, caseNumber: 1, title: 'Sign-in form', createdBy: userId });
     const token = await utils.createApiTokenForProject(projectId);
 
     const { output } = await runPlaywrightSample({ baseUrl, token, runName: 'Sample dry run', dryRun: true });
 
     expect(output).toContain('[QualityLoom] Dry run: 7 results, 6 new cases would be created');
-    expect(output).toContain('[QualityLoom]   TC-1 ← TC-1 Sample: passes, linked by its title (passed)');
-    expect(output).toContain('[QualityLoom] Warning: TC-2 (from "Sample: passes, linked by a tag") does not exist in this project');
+    expect(output).toContain('[QualityLoom]   TC-1 ← TC-1 Sign-in page shows the sign-in form (passed)');
+    expect(output).toContain('[QualityLoom]   new case ← Sign-in page offers a password reset (failed)');
+    expect(output).toContain('[QualityLoom] Warning: TC-2 (from "Sign-in page explains how to get an account") does not exist in this project');
     expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
   });
 

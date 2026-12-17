@@ -8,6 +8,7 @@ export class TestRunDetailPage {
   readonly exportHtmlButton: Locator;
   readonly shareButton: Locator;
   readonly viewGraphButton: Locator;
+  readonly heading: Locator;
   readonly editTestRunButton: Locator;
   
   // Statistics cards
@@ -18,6 +19,11 @@ export class TestRunDetailPage {
   
   // Test executions table
   readonly executionsTable: Locator;
+  /** One cell per execution row, in table order: assert with `toHaveText([...])` */
+  readonly executionCaseIds: Locator;
+  readonly executionTitles: Locator;
+  readonly executionStatuses: Locator;
+  readonly executionDurations: Locator;
   readonly selectAllCheckbox: Locator;
   readonly bulkPassedButton: Locator;
   readonly bulkFailedButton: Locator;
@@ -60,6 +66,7 @@ export class TestRunDetailPage {
     this.exportHtmlButton = page.getByTestId('run-export-html');
     this.shareButton = page.getByTestId('run-share');
     this.viewGraphButton = page.getByRole('button', { name: 'View Graph' });
+    this.heading = page.getByRole('heading', { level: 1 });
     this.editTestRunButton = page.getByRole('button', { name: 'Edit Test Run' });
     
     // Statistics cards - locate by finding the card grid container first, then find each stat
@@ -71,6 +78,10 @@ export class TestRunDetailPage {
     
     // Executions table
     this.executionsTable = page.getByRole('table');
+    this.executionCaseIds = page.getByTestId('execution-case-id');
+    this.executionTitles = page.getByTestId('execution-title');
+    this.executionStatuses = page.getByTestId('execution-status');
+    this.executionDurations = page.getByTestId('execution-duration');
     this.selectAllCheckbox = page.getByRole('row', { name: /Test Case ID Title Status/ }).getByRole('checkbox');
     this.bulkPassedButton = page.getByRole('button', { name: 'Passed' }).first();
     this.bulkFailedButton = page.getByRole('button', { name: 'Failed' }).first();
@@ -244,6 +255,27 @@ export class TestRunDetailPage {
   async getExecutionDetails(testCaseNumber: string): Promise<Locator> {
     const row = await this.getExecutionRow(testCaseNumber);
     return row.getByTestId('execution-details');
+  }
+
+  /** The row of a test case by its exact ID, e.g. executionRow(3) for TC-3 (not TC-30). */
+  executionRow(testCaseNumber: number): Locator {
+    return this.page.getByTestId('execution-row').filter({
+      has: this.page.getByTestId('execution-case-id').getByText(`TC-${testCaseNumber}`, { exact: true }),
+    });
+  }
+
+  /** Expands an execution's details and returns its error message (assert with toHaveText / toContainText). */
+  async openExecutionError(testCaseNumber: number): Promise<Locator> {
+    const row = this.executionRow(testCaseNumber);
+    await row.getByTestId('execution-details-toggle').click();
+    return row.getByTestId('execution-error');
+  }
+
+  /** Expands an execution's details and returns its comment. */
+  async openExecutionComment(testCaseNumber: number): Promise<Locator> {
+    const row = this.executionRow(testCaseNumber);
+    await row.getByTestId('execution-details-toggle').click();
+    return row.getByTestId('execution-comment');
   }
 
   async openShareDialog() {
