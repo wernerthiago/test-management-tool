@@ -9,10 +9,12 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * Where setup hands the app's PID to teardown. Playwright runs both in its runner process, so it is passed in
- * memory: a file could be left behind by a killed run, or rewritten by another run, and name the wrong process.
+ * Where setup hands teardown the app's PID and the database it created. Playwright runs both hooks in its
+ * runner process, so these are passed in memory: a file in the checkout could be left behind by a killed run,
+ * or belong to another run still in progress, and make teardown stop the wrong process or drop its database.
  */
 export const APP_PID_ENV = 'E2E_APP_PID';
+export const DB_NAME_ENV = 'E2E_DB_NAME';
 
 /** Port of the app under test: 3000 + PW_WORKER_INDEX, so several runs can share a host. */
 export function appPort() {
@@ -52,8 +54,13 @@ async function waitForHealth(url: string, timeout = 30000) {
 }
 
 export default async function globalSetup(config: FullConfig) {
-  // The app runs on a worker-specific port to allow parallelism on the same host. Checked before creating
-  // the database, which nothing would drop if setup stopped here.
+  // Teardown runs even if this setup fails: only act on what this setup goes on to create, never on values
+  // inherited from the environment Playwright was started in
+  delete process.env[APP_PID_ENV];
+  delete process.env[DB_NAME_ENV];
+
+  // The app runs on a worker-specific port to allow parallelism on the same host. Checked first, so that a
+  // busy port fails the run before anything is created.
   const port = appPort();
   if (!(await isPortFree(port))) {
     throw new Error(`Port ${port} is already in use (is \`pnpm dev\` running?). Stop it, or run with PW_WORKER_INDEX=<n> to use port 3000+n.`);
@@ -70,6 +77,8 @@ export default async function globalSetup(config: FullConfig) {
   // Connect to MySQL as root and create the database and user
   const conn = await mysql.createConnection({ host, port: dbPort, user: 'root', password: root });
   await conn.query(`CREATE DATABASE \`${dbName}\`;`);
+  // Set right away so that teardown drops the database even if the rest of setup fails (e.g. the app can't start)
+  process.env[DB_NAME_ENV] = dbName;
   try {
     await conn.query(`CREATE USER IF NOT EXISTS '${user}'@'%' IDENTIFIED BY '${password}';`);
   } catch (e) {

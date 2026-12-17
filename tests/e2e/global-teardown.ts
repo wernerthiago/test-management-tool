@@ -2,7 +2,7 @@ import path from 'path';
 import fs from 'fs';
 import mysql from 'mysql2/promise';
 import { fileURLToPath } from 'url';
-import { APP_PID_ENV, appPort, isPortFree, signalApp } from './global-setup';
+import { APP_PID_ENV, DB_NAME_ENV, appPort, isPortFree, signalApp } from './global-setup';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -54,23 +54,32 @@ export default async function globalTeardown() {
   // Global setup hands over the PID as soon as it spawns the app, so this also stops an app whose setup was
   // interrupted (Ctrl+C) before it became healthy
   await stopApp();
+  await dropDatabase();
+}
 
-  const statePath = path.resolve(__dirname, './global-state.json');
-  if (!fs.existsSync(statePath)) return;
-  const state = JSON.parse(fs.readFileSync(statePath, 'utf-8')) as { dbName: string; databaseUrl: string };
+/** Drops the database this run's setup created, even if setup failed after creating it. */
+async function dropDatabase() {
+  const dbName = process.env[DB_NAME_ENV];
+  delete process.env[DB_NAME_ENV];
+  if (!dbName) return;
 
-  // Drop the test database
   try {
     const root = process.env.DB_ROOT_PASSWORD || 'root_password';
     const host = process.env.DB_HOST || '127.0.0.1';
     const port = Number(process.env.DB_PORT || 3306);
     const conn = await mysql.createConnection({ host, port, user: 'root', password: root });
-    await conn.query(`DROP DATABASE IF EXISTS \`${state.dbName}\`;`);
+    await conn.query(`DROP DATABASE IF EXISTS \`${dbName}\`;`);
     await conn.end();
   } catch (e) {
     console.warn('Failed to drop test database', e);
   }
 
-  // Clean up files
-  try { fs.unlinkSync(statePath); } catch (e) {}
+  // Remove the state file only if this run wrote it, not one written by another run still in progress
+  const statePath = path.resolve(__dirname, './global-state.json');
+  try {
+    const state = JSON.parse(fs.readFileSync(statePath, 'utf-8')) as { dbName?: string };
+    if (state.dbName === dbName) fs.unlinkSync(statePath);
+  } catch (e) {
+    // no state file (setup failed before writing it), or unreadable
+  }
 }
