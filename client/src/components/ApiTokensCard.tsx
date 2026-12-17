@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-/** Project API tokens for the Playwright reporter: create (shown once), list, revoke. */
+/** Project API tokens for the automation reporters (Playwright, Maestro): create (shown once), list, revoke. */
 export function ApiTokensCard({ projectId }: { projectId: string }) {
   const utils = trpc.useUtils();
   const { data: tokens, isLoading } = trpc.apiTokens.list.useQuery({ projectId });
@@ -72,7 +72,7 @@ export function ApiTokensCard({ projectId }: { projectId: string }) {
               API Tokens
             </CardTitle>
             <CardDescription>
-              The reporter must send one of this project's tokens. Create one per pipeline so you can revoke it on its own.
+              Uploads from Playwright and Maestro must send one of this project's tokens, which also decides the project they go to. Create one per pipeline so you can revoke it on its own.
             </CardDescription>
           </div>
           <Button onClick={() => setCreateOpen(true)} data-testid="api-token-create">

@@ -8,6 +8,7 @@ import mysql from "mysql2/promise";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import playwrightReporter from "../playwrightReporter";
+import maestroReporter from "../maestroReporter";
 import shareRouter from "../shareRouter";
 import authRouter, { ensureDefaultAdmin } from "../authRouter";
 import { closeDb, getDb, pingDb } from "../db";
@@ -69,8 +70,9 @@ async function startServer() {
     const database = await pingDb();
     res.status(database ? 200 : 503).json({ status: database ? "ready" : "unavailable", database });
   });
-  // Playwright reporter API
+  // Automation result uploads, authenticated with project API tokens
   app.use("/api/playwright", playwrightReporter);
+  app.use("/api/maestro", maestroReporter);
   // Email/username + password login
   app.use("/api/auth", authRouter);
   // Public, read-only run reports (no login); must come before the SPA fallback

@@ -31,5 +31,16 @@ Notes
 - The test app listens on port 3000 + `PW_WORKER_INDEX` (default 0, so 3000). If that port is busy, for example because `pnpm dev` is running, setup fails with a clear error instead of testing the wrong server. Stop `pnpm dev`, or run `PW_WORKER_INDEX=10 pnpm test:e2e` to use port 3010.
 - There is no auth bypass. Tests sign in with real session cookies via `utils.signInAs(page, userId)` from `tests/e2e/testUtils.ts`.
 - Login and password change flows are covered in `tests/e2e/auth.spec.ts`; the admin panel in `tests/e2e/admin.spec.ts`; HTML run reports and public report links in `tests/e2e/sharing.spec.ts`.
+- Automation results: `tests/e2e/reporter.spec.ts` (Playwright) and `tests/e2e/maestro.spec.ts` (Maestro). Besides calling the endpoints directly, they run what users run (`tests/e2e/reporterSamples.ts`): `npx playwright test` on the sample suite in `tests/reporters/playwright` with the real reporter from `integrations/playwright/`, and the upload step of `integrations/maestro/github-actions.yml` with `bash` and `curl` on `tests/reporters/maestro/report.xml`. Both need `npx` and `curl` on the machine running the tests.
 - Unit tests run with `pnpm test` (vitest, no database or browser needed) and live next to the code as `server/**/*.test.ts`, e.g. the HTML report renderer in `server/reports/runReport.test.ts`.
 - Add `data-testid` attributes to UI components as you write POM tests.
+
+Trying the integrations against a running instance
+
+`pnpm test:reporters` sends the same sample results to any QualityLoom (default `http://localhost:3000`) with a project API token; use a scratch project:
+
+```bash
+QUALITYLOOM_URL=http://localhost:3000 QUALITYLOOM_TOKEN=qlt_... pnpm test:reporters
+```
+
+Options: `--playwright` or `--maestro [report.xml]` to send only one (the latter also uploads your own Maestro report), `--dry-run` to only show how results would be matched. It exits with an error if an upload fails.
