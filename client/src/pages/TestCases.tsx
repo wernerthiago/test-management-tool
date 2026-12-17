@@ -800,7 +800,7 @@ export default function TestCases() {
                 const isFolderSelected = selectedFolders.has(folderId);
                 
                 return (
-                  <Card key={folderId}>
+                  <Card key={folderId} data-testid={`tc-folder-group-${folderName}`}>
                     <div className="p-4 border-b bg-muted/50 flex items-center gap-3">
                       <Checkbox
                         checked={isFolderSelected}

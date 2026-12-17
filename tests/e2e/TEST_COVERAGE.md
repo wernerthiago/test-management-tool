@@ -1,6 +1,6 @@
 # E2E Test Coverage - Complete Documentation
 
-**Last Updated**: November 2025  
+**Last Updated**: December 2026  
 **Status**: ✅ **COMPREHENSIVE COVERAGE ACHIEVED**
 
 ---
@@ -15,6 +15,7 @@ This document provides a complete overview of the e2e test coverage for QualityL
 |--------------|-------------|--------|----------------|-----------|
 | Home / health checks | 2 | ✅ Passing | App loads, `/health` OK, `/health/ready` reports the database | `home.spec.ts` |
 | Projects | 2 | ✅ Passing | Project deletion removes everything in the project, and nothing else | `projects.spec.ts` |
+| Settings: folders and custom fields | 6 | ✅ Passing | Deleting a folder moves its test cases and subfolders to its parent or the root; deleting a custom field deletes its values | `settings.spec.ts` |
 | Test Cases | 29 (1 skipped) | ✅ Passing | ~94% | `testcases.spec.ts` |
 | Test Runs | 45 (5 skipped) | ✅ Passing | ~95% | `testruns.spec.ts` |
 | Authentication | 7 | ✅ Passing | Login, first-login password change, sign out | `auth.spec.ts` |
@@ -22,7 +23,7 @@ This document provides a complete overview of the e2e test coverage for QualityL
 | Playwright reporter | 11 | ✅ Passing | Token auth on `/api/playwright/report`, create/revoke in Settings, validation, dry run, a real `playwright test` run through the reporter, reporter download | `reporter.spec.ts` |
 | Maestro results | 9 | ✅ Passing | `/api/maestro/report`: the documented CI upload step, status mapping and linking, token, content type, malformed XML and DOCTYPE rejection, dry run, simultaneous uploads, Settings | `maestro.spec.ts` |
 | Run reports (HTML export, public links) | 14 | ✅ Passing | HTML export, public `/share/runs/:token` links: create, replace, disable, expiry, cleanup, escaping, headers | `sharing.spec.ts` |
-| **Total** | **128** (122 run, 6 skipped) | ✅ | - | - |
+| **Total** | **134** (128 run, 6 skipped) | ✅ | - | - |
 
 The HTML report renderer and the share-link helpers also have unit tests (`pnpm test`): `server/reports/runReport.test.ts` (escaping of every field, self-contained output, row order, totals, folder paths, file names, durations) and `server/reports/shareLinks.test.ts` (token shape, expiry, the `PUBLIC_SHARE_LINKS` switch).
 
@@ -120,7 +121,7 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 
 `beforeEach` creates a user and a project, fills the project with `utils.seedProjectContent` (one row in every table that belongs to a project: folder, custom field, reporter token, a test case with a step, Gherkin scenario, custom field value and audit log entry, and a test run with an execution of it and a public report link) and signs in; `afterEach` deletes the projects (`utils.deleteProjectData`) and the user. Projects are deleted through the trash button on the project card.
 
-Database checks use `utils.countOwnedRows('project' | 'testCase' | 'testRun', id)`, which counts the rows that point at that id in each table directly, not through a join, so rows a delete left behind are counted. `utils.ownedRowCounts(kind, n)` is the expected result with `n` rows in every table.
+Database checks use `utils.countOwnedRows('project' | 'testCase' | 'testRun' | 'folder' | 'customField', id)`, which counts the rows that point at that id in each table directly, not through a join, so rows a delete left behind are counted. `utils.ownedRowCounts(kind, n)` is the expected result with `n` rows in every table.
 
 | Test | Behavior verified |
 |------|-------------------|
@@ -153,6 +154,23 @@ Database checks use `utils.countOwnedRows('project' | 'testCase' | 'testRun', id
 | should export the run as a self-contained HTML file | Export > HTML report downloads `TR-7_Nightly.html` containing the results and no scripts, stylesheets or remote resources |
 
 **Not covered by E2E**: `PUBLIC_SHARE_LINKS=false` (the suite starts one app with fixed settings; the switch is unit tested), the rate limit on `/share`, and the clipboard copy button.
+
+---
+
+# Settings: Deleting Folders and Custom Fields - Test Coverage
+
+**Test File**: `tests/e2e/settings.spec.ts` · **Page Objects**: `ProjectSettingsPage.ts` (Settings > Custom Fields and Folders tabs: `goto(tab)`, `folderRow(name)`, `customFieldRow(name)`, `deleteFolder(name, { cancel })` which answers the confirmation and returns its message, `deleteCustomField(name)`, `folderDeletedToast`, `customFieldDeletedToast`), `TestCasesPage.ts` (`folderGroup(name)`)
+
+`beforeEach` creates a user and a project, signs in and selects the project; `afterEach` deletes the project with everything in it (`utils.deleteProjectData`) and the user. Folder tests build a folder "Middle" holding a test case and a subfolder "Child", inside a folder "Parent" or at the top level (`utils.createFolder`, `utils.createTestCase`). Custom field tests use `utils.seedProjectContent` (a custom field "Seeded field" with a value on a fully populated test case). Database checks use `utils.countOwnedRows('folder', id)` (the folder, its subfolders, its test cases) and `utils.countOwnedRows('customField', id)` (the field, its values), plus `utils.getTestCaseFolderId` / `utils.getFolderParentId` to see where things moved.
+
+| Test | Behavior verified |
+|------|-------------------|
+| should move the test cases and subfolders of a deleted folder to its parent folder | Success toast, the row disappears, nothing points at the deleted folder, and its test case and subfolder are now in "Parent" |
+| should move the test cases and subfolders of a deleted top-level folder to the root | The test case's `folderId` and the subfolder's `parentId` become null |
+| should list the test cases of a deleted folder under Root, not Unknown | After the deletion the Test Cases page lists the test case in the "Root" group and has no "Unknown" group |
+| should say what will move before deleting a folder, and keep it when cancelled | The confirmation reads `Delete folder "Middle"? Its 2 test cases and 1 subfolder will move to "Parent".`; cancelling keeps the folder, its subfolder and its test cases |
+| should delete the custom field with its values, and keep the test cases | Success toast, the row disappears, no value of the field is left, and the test case keeps its steps, scenario, audit log and executions |
+| should keep the values of other custom fields | A second field's value on the same test case survives the deletion |
 
 ---
 
@@ -420,8 +438,8 @@ Tests test run deletion workflow. This group deletes its project and user in `af
 #### ✅ Test: Delete the test run with its executions and keep its test cases
 - **Purpose**: Verify that deleting a run removes its executions and nothing that belongs to the test cases
 - **Coverage**: Delete button, confirmation dialog, success toast, database state
-- **Validation**: `countOwnedRows('testRun', id)` is all zeros; the test case keeps its step, scenario, field value and audit log and only loses the execution
-- **Test Data**: `utils.seedProjectContent` (a run with one execution of a fully populated test case)
+- **Validation**: `countOwnedRows('testRun', id)` is all zeros (executions and report link); the test case keeps its step, scenario, field value and audit log and only loses the execution
+- **Test Data**: `utils.seedProjectContent` (a run with a report link and one execution of a fully populated test case)
 
 #### ⚠️ Test: Delete test run with confirmation (SKIPPED)
 - **Purpose**: Verify deletion workflow with browser confirmation
@@ -796,7 +814,7 @@ Delete operations for single and multiple test cases. This group deletes its pro
 #### ✅ Test: Delete the test case with its steps, scenario, custom field values, audit log and executions
 - **Purpose**: Verify that deleting a test case removes every row that belongs to it
 - **Coverage**: `deleteTestCase(title)` page method, confirmation dialog, success toast, database state
-- **Validation**: `countOwnedRows('testCase', id)` is all zeros; the run that included it still exists without the execution
+- **Validation**: `countOwnedRows('testCase', id)` is all zeros; the run that included it still exists, with its report link, without the execution
 - **Test Data**: `utils.seedProjectContent` (a test case with a step, Gherkin scenario, custom field value, audit log entry and an execution in a run)
 
 ---
@@ -1004,6 +1022,7 @@ End-to-end user journeys.
 - `submitCreate()` - Submit test case creation
 - `hasTestCase(title)` - Check if test case exists in UI
 - `deleteTestCase(title)` - Delete a test case from its row, accepting the confirmation (`testCaseDeletedToast` is the success toast)
+- `folderGroup(name)` - The group of test cases listed under a folder name ("Root" for test cases in no folder)
 - **Editing Methods**:
   - `navigateToTestCase(title)` - Navigate to test case detail page by clicking TC-# link
   - `clickEditButton()` - Enter edit mode on detail page

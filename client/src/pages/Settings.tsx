@@ -116,12 +116,31 @@ export default function Settings() {
   const deleteFolderMutation = trpc.folders.delete.useMutation({
     onSuccess: () => {
       utils.folders.list.invalidate();
+      // Its test cases moved to another folder
+      utils.testCases.list.invalidate();
       toast.success("Folder deleted successfully");
     },
     onError: (error: any) => {
       toast.error("Failed to delete folder: " + error.message);
     },
   });
+
+  /** Asks before deleting a folder, saying where its test cases and subfolders will move. */
+  const handleDeleteFolder = (folder: NonNullable<typeof folders>[number]) => {
+    const subfolderCount = folders?.filter((f) => f.parentId === folder.id).length ?? 0;
+    const parent = folders?.find((f) => f.id === folder.parentId);
+    const contents = [
+      folder.testCaseCount > 0 && `${folder.testCaseCount} test case${folder.testCaseCount === 1 ? "" : "s"}`,
+      subfolderCount > 0 && `${subfolderCount} subfolder${subfolderCount === 1 ? "" : "s"}`,
+    ].filter(Boolean);
+    const message =
+      contents.length > 0
+        ? `Delete folder "${folder.name}"? Its ${contents.join(" and ")} will move to ${parent ? `"${parent.name}"` : "the root"}.`
+        : `Delete folder "${folder.name}"?`;
+    if (confirm(message)) {
+      deleteFolderMutation.mutate({ id: folder.id });
+    }
+  };
 
   const handleCreateCustomField = () => {
     if (!fieldName.trim()) {
@@ -335,7 +354,7 @@ export default function Settings() {
                     </TableHeader>
                     <TableBody>
                       {customFields.map((field: any) => (
-                        <TableRow key={field.id}>
+                        <TableRow key={field.id} data-testid={`custom-field-row-${field.name}`}>
                           <TableCell className="font-medium">{field.name}</TableCell>
                           <TableCell>
                             <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
@@ -357,6 +376,7 @@ export default function Settings() {
                               <Button
                                 variant="ghost"
                                 size="icon"
+                                data-testid="custom-field-delete"
                                 onClick={() => {
                                   if (confirm(`Delete custom field "${field.name}"? This will remove this field from all test cases.`)) {
                                     deleteCustomFieldMutation.mutate({ id: field.id });
@@ -436,8 +456,8 @@ export default function Settings() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {folders.map((folder: any) => (
-                        <TableRow key={folder.id}>
+                      {folders.map((folder) => (
+                        <TableRow key={folder.id} data-testid={`folder-row-${folder.name}`}>
                           <TableCell className="font-medium flex items-center gap-2">
                             <FolderIcon className="h-4 w-4 text-primary" />
                             {folder.name}
@@ -449,7 +469,8 @@ export default function Settings() {
                             <Button
                               variant="ghost"
                               size="icon"
-                              onClick={() => deleteFolderMutation.mutate({ id: folder.id })}
+                              data-testid="folder-delete"
+                              onClick={() => handleDeleteFolder(folder)}
                               disabled={deleteFolderMutation.isPending}
                             >
                               <TrashIcon className="h-4 w-4 text-destructive" />
