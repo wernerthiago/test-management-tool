@@ -5,6 +5,7 @@ export class TestRunsPage {
   readonly newTestRunButton: Locator;
   readonly emptyStateMessage: Locator;
   readonly emptyStateCreateButton: Locator;
+  readonly testRunDeletedToast: Locator;
   
   // Create dialog locators
   readonly createDialogTitle: Locator;
@@ -28,6 +29,7 @@ export class TestRunsPage {
     this.newTestRunButton = page.getByRole('button', { name: 'New Test Run' });
     this.emptyStateMessage = page.getByText('No test runs yet');
     this.emptyStateCreateButton = page.getByRole('button', { name: 'Create Test Run' });
+    this.testRunDeletedToast = page.getByText('Test run deleted successfully');
     
     // Create dialog elements
     this.createDialogTitle = page.getByRole('heading', { name: 'Create New Test Run' });
@@ -136,11 +138,9 @@ export class TestRunsPage {
     // Wait for the button to be visible and clickable
     await deleteButton.waitFor({ state: 'visible' });
     
-    // Setup dialog handler before clicking and wait for it
-    const dialogPromise = this.page.waitForEvent('dialog');
+    // The confirmation prompt blocks the click until it is handled, so accept it from a handler set up first
+    this.page.once('dialog', (dialog) => dialog.accept());
     await deleteButton.click();
-    const dialog = await dialogPromise;
-    await dialog.accept();
     await this.page.waitForTimeout(1000); // Wait for deletion
   }
 

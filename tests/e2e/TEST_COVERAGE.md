@@ -14,13 +14,14 @@ This document provides a complete overview of the e2e test coverage for QualityL
 | Page/Feature | Total Tests | Status | Coverage Level | Test File |
 |--------------|-------------|--------|----------------|-----------|
 | Home / health checks | 2 | ✅ Passing | App loads, `/health` OK, `/health/ready` reports the database | `home.spec.ts` |
-| Test Cases | 28 (1 skipped) | ✅ Passing | ~94% | `testcases.spec.ts` |
-| Test Runs | 44 (5 skipped) | ✅ Passing | ~95% | `testruns.spec.ts` |
+| Projects | 2 | ✅ Passing | Project deletion removes everything in the project, and nothing else | `projects.spec.ts` |
+| Test Cases | 29 (1 skipped) | ✅ Passing | ~94% | `testcases.spec.ts` |
+| Test Runs | 45 (5 skipped) | ✅ Passing | ~95% | `testruns.spec.ts` |
 | Authentication | 7 | ✅ Passing | Login, first-login password change, sign out | `auth.spec.ts` |
 | Admin Panel | 9 | ✅ Passing | Users, roles, temporary passwords | `admin.spec.ts` |
 | Reporter API tokens | 6 | ✅ Passing | Token auth on `/api/playwright/report`, create/revoke in Settings | `reporter.spec.ts` |
 | Run reports (HTML export, public links) | 14 | ✅ Passing | HTML export, public `/share/runs/:token` links: create, replace, disable, expiry, cleanup, escaping, headers | `sharing.spec.ts` |
-| **Total** | **110** (104 run, 6 skipped) | ✅ | - | - |
+| **Total** | **114** (108 run, 6 skipped) | ✅ | - | - |
 
 The HTML report renderer and the share-link helpers also have unit tests (`pnpm test`): `server/reports/runReport.test.ts` (escaping of every field, self-contained output, row order, totals, folder paths, file names, durations) and `server/reports/shareLinks.test.ts` (token shape, expiry, the `PUBLIC_SHARE_LINKS` switch).
 
@@ -107,6 +108,21 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 | should export the run as a self-contained HTML file | Export > HTML report downloads `TR-7_Nightly.html` containing the results and no scripts, stylesheets or remote resources |
 
 **Not covered by E2E**: `PUBLIC_SHARE_LINKS=false` (the suite starts one app with fixed settings; the switch is unit tested), the rate limit on `/share`, and the clipboard copy button.
+
+---
+
+# Projects - Test Coverage
+
+**Test File**: `tests/e2e/projects.spec.ts` · **Page Object**: `ProjectSelectionPage.ts` (`projectCard(name)`, `deleteProject(name)`, `projectDeletedToast`)
+
+`beforeEach` creates a user and a project, fills the project with `utils.seedProjectContent` (one row in every table that belongs to a project: folder, custom field, reporter token, a test case with a step, Gherkin scenario, custom field value and audit log entry, and a test run with an execution of it and a public report link) and signs in; `afterEach` deletes the projects (`utils.deleteProjectData`) and the user. Projects are deleted through the trash button on the project card.
+
+Database checks use `utils.countOwnedRows('project' | 'testCase' | 'testRun', id)`, which counts the rows that point at that id in each table directly, not through a join, so rows a delete left behind are counted. `utils.ownedRowCounts(kind, n)` is the expected result with `n` rows in every table.
+
+| Test | Behavior verified |
+|------|-------------------|
+| should delete the project with its test cases, test runs, executions and settings | Success toast, the card disappears, and no row of the project, its test case (steps, scenario, field values, audit log, executions) or its test run (executions, report link) is left |
+| should leave the data of other projects untouched | After deleting one project, a second seeded project still has one row in every table |
 
 ---
 
@@ -368,16 +384,22 @@ Tests test run editing functionality.
 
 ---
 
-### 9. **Delete Test Run** (2 tests)
-Tests test run deletion workflow.
+### 9. **Delete Test Run** (3 tests)
+Tests test run deletion workflow. This group deletes its project and user in `afterEach`.
 
-#### ✅ Test: Delete test run with confirmation
+#### ✅ Test: Delete the test run with its executions and keep its test cases
+- **Purpose**: Verify that deleting a run removes its executions and nothing that belongs to the test cases
+- **Coverage**: Delete button, confirmation dialog, success toast, database state
+- **Validation**: `countOwnedRows('testRun', id)` is all zeros (executions and report link); the test case keeps its step, scenario, field value and audit log and only loses the execution
+- **Test Data**: `utils.seedProjectContent` (a run with a report link and one execution of a fully populated test case)
+
+#### ⚠️ Test: Delete test run with confirmation (SKIPPED)
 - **Purpose**: Verify deletion workflow with browser confirmation
 - **Coverage**: Delete button, confirmation dialog, deletion, toast
 - **Validation**: Confirmation appears, test run removed from list, success toast
 - **Test Data**: Creates test run, deletes with confirmation
 
-#### ✅ Test: Cancel test run deletion
+#### ⚠️ Test: Cancel test run deletion (SKIPPED)
 - **Purpose**: Verify deletion can be cancelled
 - **Coverage**: Delete button, dismiss dialog
 - **Validation**: Test run remains in list after dismissing confirmation
@@ -510,7 +532,8 @@ Each test follows strict data lifecycle:
 - `cancelCreate()`: Cancel create dialog
 - `hasTestRun()`: Check if test run exists in list
 - `clickTestRun()`: Navigate to test run detail
-- `deleteTestRun()`: Delete test run with confirmation
+- `deleteTestRun()`: Delete test run, accepting the confirmation from a dialog handler registered before the click (the prompt blocks the click until it is handled)
+- `testRunDeletedToast`: Success toast after deleting a run
 - `searchTestCasesInModal()`: Search/filter test cases
 
 ### TestRunDetailPage (`TestRunDetailPage.ts`)
@@ -658,7 +681,7 @@ npx playwright test testruns.spec.ts --reporter=html
 This document section provides a complete overview of the e2e test coverage for the Test Cases page (`/test-cases`). All tests follow best practices: atomic, independent, use Page Object Model, and handle their own test data lifecycle.
 
 ### Current Status
-- **Total Tests**: 28 comprehensive tests (27 passing, 1 skipped)
+- **Total Tests**: 29 comprehensive tests (28 passing, 1 skipped)
 - **Pass Rate**: 100% ✅
 - **Execution Time**: ~60 seconds
 - **Coverage Level**: ~94% of core functionality
@@ -723,8 +746,8 @@ Core CRUD operations for test case creation.
 
 ---
 
-### 4. **Test Case Deletion** (2 tests)
-Delete operations for single and multiple test cases.
+### 4. **Test Case Deletion** (3 tests)
+Delete operations for single and multiple test cases. This group deletes its project and user in `afterEach`.
 
 #### ✅ Test: Delete a single test case
 - **Purpose**: Verify single test case deletion workflow
@@ -739,6 +762,12 @@ Delete operations for single and multiple test cases.
 - **Technical**: Handles Radix UI checkboxes with `[role="checkbox"]`
 - **Status**: Skipped - Single delete covers core deletion functionality
 - **Reason**: Complex UI interactions; core delete functionality validated by single delete
+
+#### ✅ Test: Delete the test case with its steps, scenario, custom field values, audit log and executions
+- **Purpose**: Verify that deleting a test case removes every row that belongs to it
+- **Coverage**: `deleteTestCase(title)` page method, confirmation dialog, success toast, database state
+- **Validation**: `countOwnedRows('testCase', id)` is all zeros; the run that included it still exists, with its report link, without the execution
+- **Test Data**: `utils.seedProjectContent` (a test case with a step, Gherkin scenario, custom field value, audit log entry and an execution in a run)
 
 ---
 
@@ -944,6 +973,7 @@ End-to-end user journeys.
 - `fillCreateForm({title, description, preconditions})` - Fill creation form
 - `submitCreate()` - Submit test case creation
 - `hasTestCase(title)` - Check if test case exists in UI
+- `deleteTestCase(title)` - Delete a test case from its row, accepting the confirmation (`testCaseDeletedToast` is the success toast)
 - **Editing Methods**:
   - `navigateToTestCase(title)` - Navigate to test case detail page by clicking TC-# link
   - `clickEditButton()` - Enter edit mode on detail page
@@ -1020,7 +1050,7 @@ const tmpDir = os.tmpdir();
 | Feature Area | Coverage | Tests | Notes |
 |-------------|----------|-------|-------|
 | Test Case Creation | 85% | 3 | All core scenarios covered |
-| Test Case Deletion | 90% | 2 | Single + bulk deletion covered |
+| Test Case Deletion | 90% | 3 | Single deletion, and removal of steps, scenario, field values, audit log and executions (bulk skipped) |
 | CSV Import | 85% | 3 | Dialog + actual import covered |
 | CSV Export | 80% | 1 | Download verified |
 | Selection | 75% | 1 | Basic selection works |
@@ -1189,6 +1219,7 @@ Test Cases - Complete Coverage
   Test Case Deletion
     ✅ should delete a single test case (3.5s)
     ✅ should bulk delete multiple test cases (4.2s)
+    ✅ should delete the test case with its steps, scenario, custom field values, audit log and executions
 
   Test Case Selection
     ✅ should select and clear selection (3.0s)

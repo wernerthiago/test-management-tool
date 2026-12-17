@@ -1065,6 +1065,11 @@ test.describe('Test Runs - Complete Coverage', () => {
   // ==================== DELETE TEST RUN ====================
   
   test.describe('Delete Test Run', () => {
+    test.afterEach(async () => {
+      await utils.deleteProjectData(testProjectId);
+      await utils.deleteUserById(testUserId);
+    });
+
     test.skip('should delete test run with confirmation', async ({ page }) => {
       const trPage = new TestRunsPage(page);
       
@@ -1130,6 +1135,20 @@ test.describe('Test Runs - Complete Coverage', () => {
       
       // Verify test run still exists
       expect(await trPage.hasTestRun('Test Run')).toBeTruthy();
+    });
+
+    test('should delete the test run with its executions and keep its test cases', async ({ page }) => {
+      const trPage = new TestRunsPage(page);
+      const { testRunId, testRunName, testCaseId } = await utils.seedProjectContent(testProjectId, testUserId);
+      await trPage.goto();
+      expect(await utils.countOwnedRows('testRun', testRunId)).toEqual(utils.ownedRowCounts('testRun', 1));
+
+      await trPage.deleteTestRun(testRunName);
+
+      await expect(trPage.testRunDeletedToast).toBeVisible();
+      expect(await utils.countOwnedRows('testRun', testRunId)).toEqual(utils.ownedRowCounts('testRun', 0));
+      // The test case stays with everything but its execution in the deleted run
+      expect(await utils.countOwnedRows('testCase', testCaseId)).toEqual({ ...utils.ownedRowCounts('testCase', 1), testExecutions: 0 });
     });
   });
 

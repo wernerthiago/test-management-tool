@@ -143,6 +143,11 @@ test.describe('Test Cases - Complete Coverage', () => {
   });
   
   test.describe('Test Case Deletion', () => {
+    test.afterEach(async () => {
+      await utils.deleteProjectData(testProjectId);
+      await utils.deleteUserById(testUserId);
+    });
+
     test('should delete a single test case', async ({ page }) => {
       const tc = new TestCasesPage(page);
       await tc.goto();
@@ -218,6 +223,20 @@ test.describe('Test Cases - Complete Coverage', () => {
       
       // At least one should be deleted (bulk operations may vary)
       expect(tc1Exists && tc2Exists).toBeFalsy();
+    });
+
+    test('should delete the test case with its steps, scenario, custom field values, audit log and executions', async ({ page }) => {
+      const tc = new TestCasesPage(page);
+      const { testCaseId, testCaseTitle, testRunId } = await utils.seedProjectContent(testProjectId, testUserId);
+      await tc.goto();
+      expect(await utils.countOwnedRows('testCase', testCaseId)).toEqual(utils.ownedRowCounts('testCase', 1));
+
+      await tc.deleteTestCase(testCaseTitle);
+
+      await expect(tc.testCaseDeletedToast).toBeVisible();
+      expect(await utils.countOwnedRows('testCase', testCaseId)).toEqual(utils.ownedRowCounts('testCase', 0));
+      // The run that included the test case stays (with its report link), without its execution
+      expect(await utils.countOwnedRows('testRun', testRunId)).toEqual({ ...utils.ownedRowCounts('testRun', 1), testExecutions: 0 });
     });
   });
   
