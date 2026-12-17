@@ -1,12 +1,24 @@
 import { spawn } from "child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "fs";
+import {
+  accessSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "fs";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 
 /**
- * Runs what users run, against the E2E app: the sample Playwright suite with the real reporter, and the upload step
- * of the example Maestro workflow (both shown in Settings > Automation, from integrations/).
+ * Runs what users run, against the E2E app: real Playwright tests with the real reporter, real Maestro flows, and
+ * the upload step of the example Maestro workflow (the reporter and the workflow are shown in Settings > Automation,
+ * from integrations/). Both sample suites test the sign-in page of the QualityLoom they report to, so they need no
+ * other app. Also used by `pnpm test:reporters` (tests/reporters/send-samples.ts).
  */
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -25,13 +37,23 @@ export const MAESTRO_WORKFLOW = path.join(
   root,
   "integrations/maestro/github-actions.yml"
 );
+export const MAESTRO_FLOWS = path.join(root, "tests/reporters/maestro/flows");
+/** Where runMaestroFlows writes the report and Maestro's debug output (CI keeps test-results/ as an artifact) */
+export const MAESTRO_OUTPUT = path.join(root, "test-results/maestro-sample");
+export const MAESTRO_INSTALL_HINT =
+  'Install Maestro (needs Java 17+ and Chrome): curl -fsSL "https://get.maestro.mobile.dev" | bash';
 
 type ProcessResult = { code: number | null; output: string };
 
 function run(
   command: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
+  options: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    timeoutMs: number;
+    onOutput?: (chunk: string) => void;
+  }
 ) {
   return new Promise<ProcessResult>((resolve, reject) => {
     const child = spawn(command, args, {
@@ -40,8 +62,12 @@ function run(
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
-    child.stdout.on("data", chunk => (output += chunk));
-    child.stderr.on("data", chunk => (output += chunk));
+    const collect = (chunk: Buffer) => {
+      output += chunk;
+      options.onOutput?.(chunk.toString());
+    };
+    child.stdout.on("data", collect);
+    child.stderr.on("data", collect);
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       reject(
@@ -58,11 +84,19 @@ function run(
   });
 }
 
-/** This process's environment without the variables Playwright sets for its own workers. */
+/**
+ * This process's environment without the variables Playwright sets for its own workers (TEST_WORKER_INDEX,
+ * PLAYWRIGHT_TEST, ...) and this suite's PW_WORKER_INDEX. Other PLAYWRIGHT_* variables are the user's settings, such
+ * as PLAYWRIGHT_BROWSERS_PATH (set in Playwright's Docker images), which the sample run needs to find its browser.
+ */
 function cleanEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (/^(TEST_|PW_|PLAYWRIGHT_)/.test(key) || key === "NODE_OPTIONS")
+    if (
+      /^(TEST_|PW_)/.test(key) ||
+      key === "PLAYWRIGHT_TEST" ||
+      key === "NODE_OPTIONS"
+    )
       continue;
     env[key] = value;
   }
@@ -70,18 +104,21 @@ function cleanEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
 }
 
 /**
- * `playwright test` on tests/reporters/playwright, reporting with integrations/playwright/qualityloom-reporter.ts.
- * The sample fails on purpose, so only the output (the reporter's log lines) tells whether the upload worked.
+ * `playwright test` on tests/reporters/playwright, reporting with integrations/playwright/qualityloom-reporter.ts:
+ * browser tests of the sign-in page at `baseUrl`, which is also where the results go. The sample fails on purpose,
+ * so only the output (the reporter's log lines) tells whether the upload worked.
  */
 export function runPlaywrightSample(opts: {
   baseUrl: string;
   token: string;
   runName: string;
   dryRun?: boolean;
+  onOutput?: (chunk: string) => void;
 }) {
   return run("npx", ["playwright", "test", "-c", PLAYWRIGHT_SAMPLE_CONFIG], {
     cwd: root,
     timeoutMs: 120_000,
+    onOutput: opts.onOutput,
     env: cleanEnv({
       QUALITYLOOM_URL: opts.baseUrl,
       QUALITYLOOM_TOKEN: opts.token,
@@ -91,6 +128,71 @@ export function runPlaywrightSample(opts: {
       FORCE_COLOR: "1",
     }),
   });
+}
+
+/** The Maestro CLI: $MAESTRO_BIN, `maestro` on the PATH, or where its installer puts it (~/.maestro/bin); null if none. */
+export function findMaestro(): string | null {
+  const candidates = [
+    process.env.MAESTRO_BIN,
+    ...(process.env.PATH ?? "")
+      .split(path.delimiter)
+      .filter(Boolean)
+      .map(dir => path.join(dir, "maestro")),
+    path.join(os.homedir(), ".maestro", "bin", "maestro"),
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      accessSync(candidate, constants.X_OK);
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      // not there, or not executable
+    }
+  }
+  return null;
+}
+
+/**
+ * `maestro test` on tests/reporters/maestro/flows: web flows that test the sign-in page at `appUrl` in headless Chrome.
+ * Writes the JUnit report (`report`, null if Maestro wrote none) and Maestro's debug output (logs, screenshots of the
+ * failure) to MAESTRO_OUTPUT. One flow fails on purpose, so Maestro exits with 1 when everything worked.
+ */
+export async function runMaestroFlows(opts: {
+  maestro: string;
+  appUrl: string;
+  onOutput?: (chunk: string) => void;
+}) {
+  rmSync(MAESTRO_OUTPUT, { recursive: true, force: true });
+  mkdirSync(MAESTRO_OUTPUT, { recursive: true });
+  const report = path.join(MAESTRO_OUTPUT, "report.xml");
+  const result = await run(
+    opts.maestro,
+    [
+      "test",
+      "--headless",
+      "--no-ansi",
+      "-e",
+      `QUALITYLOOM_URL=${opts.appUrl.replace(/\/+$/, "")}`,
+      "--format",
+      "junit",
+      "--output",
+      report,
+      "--debug-output",
+      path.join(MAESTRO_OUTPUT, "debug"),
+      "--flatten-debug-output",
+      MAESTRO_FLOWS,
+    ],
+    {
+      cwd: root,
+      timeoutMs: 240_000,
+      onOutput: opts.onOutput,
+      env: cleanEnv({
+        MAESTRO_CLI_NO_ANALYTICS: "1",
+        MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: "true",
+      }),
+    }
+  );
+  return { ...result, report: existsSync(report) ? report : null };
 }
 
 /** The `run:` script of a step in the example workflow, as a GitHub runner would execute it. */

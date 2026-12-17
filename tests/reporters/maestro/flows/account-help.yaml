@@ -1,0 +1,8 @@
+# Linked to TC-2 by junitId, which Maestro writes as the JUnit test case id
+url: ${QUALITYLOOM_URL}/login
+name: Sign-in page explains how to get an account
+properties:
+  junitId: TC-2
+---
+- launchApp
+- assertVisible: .*Ask a QualityLoom admin to create one for you.*

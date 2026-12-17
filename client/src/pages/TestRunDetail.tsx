@@ -463,7 +463,7 @@ export default function TestRunDetail() {
             </TableHeader>
             <TableBody>
               {testRun.executions.map(exec => (
-                <TableRow key={exec.id}>
+                <TableRow key={exec.id} data-testid="execution-row">
                   <TableCell>
                     <Checkbox
                       checked={selectedExecutions.has(exec.id)}
@@ -475,12 +475,13 @@ export default function TestRunDetail() {
                       variant="link"
                       className="p-0 h-auto font-mono"
                       onClick={() => setLocation(`/test-cases/${exec.testCaseId}`)}
+                      data-testid="execution-case-id"
                     >
                       TC-{exec.testCaseNumber}
                     </Button>
                   </TableCell>
                   <TableCell className="max-w-xl whitespace-normal">
-                    <div>{exec.testCaseTitle}</div>
+                    <div data-testid="execution-title">{exec.testCaseTitle}</div>
                     {(exec.errorMessage || exec.comment) && (
                       <>
                         <button
@@ -496,25 +497,25 @@ export default function TestRunDetail() {
                         {expandedRows.has(exec.id) && (
                           <div className="mt-1 space-y-2" data-testid="execution-details">
                             {exec.errorMessage && (
-                              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted/50 p-2 font-mono text-xs">
+                              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted/50 p-2 font-mono text-xs" data-testid="execution-error">
                                 {exec.errorMessage}
                               </pre>
                             )}
-                            {exec.comment && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{exec.comment}</p>}
+                            {exec.comment && <p className="whitespace-pre-wrap text-sm text-muted-foreground" data-testid="execution-comment">{exec.comment}</p>}
                           </div>
                         )}
                       </>
                     )}
                   </TableCell>
                   <TableCell>
-                    <Badge className={statusColors[exec.status]}>
+                    <Badge className={statusColors[exec.status]} data-testid="execution-status">
                       <span className="flex items-center gap-1">
                         {statusIcons[exec.status]}
                         {exec.status.replace("_", " ")}
                       </span>
                     </Badge>
                   </TableCell>
-                  <TableCell className="text-right text-sm tabular-nums text-muted-foreground">
+                  <TableCell className="text-right text-sm tabular-nums text-muted-foreground" data-testid="execution-duration">
                     {exec.duration != null ? formatDuration(exec.duration) : "-"}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">

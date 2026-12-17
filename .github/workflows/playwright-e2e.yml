@@ -43,6 +43,14 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
+      # maestro.spec.ts runs real Maestro flows (tests/reporters/maestro/flows) in the runner's Java and Google Chrome,
+      # and fails without Maestro when CI is set. Pinned so a Maestro release cannot change the run unannounced.
+      - name: Install Maestro
+        env:
+          MAESTRO_VERSION: 2.14.0
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Wait for MySQL to be ready
         run: |
           for i in {1..30}; do

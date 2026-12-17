@@ -3,7 +3,14 @@ import { nanoid } from "nanoid";
 import { readFileSync } from "fs";
 import type { APIRequestContext } from "@playwright/test";
 import { ReporterSettingsPage } from "./pages/ReporterSettingsPage";
-import { MAESTRO_SAMPLE_REPORT, runMaestroUploadStep } from "./reporterSamples";
+import { TestRunDetailPage } from "./pages/TestRunDetailPage";
+import {
+  MAESTRO_INSTALL_HINT,
+  MAESTRO_SAMPLE_REPORT,
+  findMaestro,
+  runMaestroFlows,
+  runMaestroUploadStep,
+} from "./reporterSamples";
 
 const SAMPLE_XML = readFileSync(MAESTRO_SAMPLE_REPORT, "utf8");
 
@@ -63,7 +70,120 @@ test.describe("Maestro results", () => {
     await utils.deleteUserById(userId);
   });
 
-  test("should record a Maestro report uploaded by the documented CI step", async ({
+  test("should record real Maestro flows run against this server and show them on the run page", async ({
+    page,
+    utils,
+  }) => {
+    const maestro = findMaestro();
+    // CI installs Maestro (.github/workflows/playwright-e2e.yml), so there this test fails instead of being skipped
+    test.skip(!maestro && !process.env.CI, MAESTRO_INSTALL_HINT);
+    expect(maestro, MAESTRO_INSTALL_HINT).toBeTruthy();
+    test.setTimeout(300_000);
+    for (const [caseNumber, title] of [
+      [1, "Sign-in form"],
+      [2, "Account help"],
+      [3, "Sign-in prompt"],
+    ] as const) {
+      await utils.createTestCase({
+        projectId,
+        caseNumber,
+        title,
+        createdBy: userId,
+      });
+    }
+    await utils.createCustomField({
+      projectId,
+      name: "Type",
+      fieldType: "dropdown",
+      options: "manual,automated",
+    });
+    const token = await utils.createApiTokenForProject(projectId);
+
+    // `maestro test` on tests/reporters/maestro/flows: web flows of this server's sign-in page, in headless Chrome
+    const flows = await runMaestroFlows({ maestro: maestro!, appUrl: baseUrl });
+    // One flow fails on purpose, so Maestro exits with 1 (the workflow uploads the report anyway)
+    expect(flows.output).toContain("1/4 Flow Failed");
+    expect(flows.code, flows.output).toBe(1);
+    expect(flows.report, flows.output).not.toBeNull();
+
+    const upload = await runMaestroUploadStep({
+      baseUrl,
+      token,
+      report: flows.report!,
+      refName: "main",
+      runNumber: "7",
+    });
+
+    expect(upload.code, upload.output).toBe(0);
+    expect(upload.response).toMatchObject({
+      success: true,
+      runNumber: 1,
+      executionCount: 4,
+      createdTestCases: 1,
+      warnings: [],
+    });
+    const [run] = await utils.getTestRunsByProject(projectId);
+    expect(run).toMatchObject({
+      name: "Maestro main #7",
+      createdBy: "maestro-reporter",
+      executions: 4,
+    });
+    const executions = await utils.getExecutionsByRun(run.id);
+    expect(executions.map(e => [e.testCaseNumber, e.title, e.status])).toEqual(
+      [
+        [1, "Sign-in form", "passed"], // testCaseId property
+        [2, "Account help", "passed"], // junitId property
+        [3, "Sign-in prompt", "passed"], // "TC-3" in the flow name
+        [4, "Sign-in page offers a password reset", "failed"],
+      ]
+    );
+    expect(executions[3].errorMessage).toBe(
+      'Assertion is false: "Reset your password" is visible'
+    );
+    expect(
+      executions.every(
+        e => e.executedBy === "maestro-reporter" && e.duration! > 0
+      )
+    ).toBe(true);
+    const cases = await utils.getTestCasesWithType(projectId);
+    expect(cases.map(c => c.type)).toEqual(Array(4).fill("automated"));
+    expect(cases[3]).toMatchObject({
+      testType: "automated",
+      priority: "high", // priority property
+      createdBy: "maestro-reporter",
+    });
+
+    // What the team sees in QualityLoom
+    const runPage = new TestRunDetailPage(page);
+    await runPage.goto(run.id);
+    await expect(runPage.heading).toHaveText("TR-1 Maestro main #7");
+    await expect(runPage.totalCount).toHaveText("4");
+    await expect(runPage.passedCount).toHaveText("3");
+    await expect(runPage.failedCount).toHaveText("1");
+    await expect(runPage.executionCaseIds).toHaveText([
+      "TC-1",
+      "TC-2",
+      "TC-3",
+      "TC-4",
+    ]);
+    await expect(runPage.executionTitles).toHaveText(
+      executions.map(e => e.title)
+    );
+    await expect(runPage.executionStatuses).toHaveText([
+      "passed",
+      "passed",
+      "passed",
+      "failed",
+    ]);
+    await expect(runPage.executionDurations).toHaveText(Array(4).fill(/\d/));
+    await expect(await runPage.openExecutionError(4)).toHaveText(
+      'Assertion is false: "Reset your password" is visible'
+    );
+  });
+
+  // A hand-written report in the format of Maestro's JUnit reporter, for what the web flows above cannot produce:
+  // the device a flow ran on, and the WARNING and CANCELED statuses of Maestro Cloud results
+  test("should record a device report uploaded by the documented CI step", async ({
     utils,
   }) => {
     for (const [caseNumber, title] of [

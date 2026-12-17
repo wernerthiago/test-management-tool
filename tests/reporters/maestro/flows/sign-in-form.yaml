@@ -1,0 +1,13 @@
+# Linked to TC-1 by the testCaseId property
+url: ${QUALITYLOOM_URL}/login
+name: Sign-in page shows the sign-in form
+tags:
+  - smoke
+properties:
+  testCaseId: TC-1
+---
+- launchApp
+- assertVisible: Sign in to your account to continue
+- assertVisible: Email or username
+- assertVisible: Password
+- assertVisible: Sign in

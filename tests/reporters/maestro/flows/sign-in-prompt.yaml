@@ -1,0 +1,8 @@
+# Linked to TC-3 by the "TC-3" in its name
+url: ${QUALITYLOOM_URL}/test-runs
+name: TC-3 Signed-out visitors are asked to sign in
+---
+- launchApp
+- assertVisible: Please sign in to continue
+- tapOn: Sign in
+- assertVisible: Sign in to your account to continue
