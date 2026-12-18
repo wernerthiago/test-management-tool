@@ -30,8 +30,9 @@ jobs:
           QUALITYLOOM_TOKEN: ${{ secrets.QUALITYLOOM_TOKEN }}
         run: |
           test -f report.xml || { echo "report.xml not found: Maestro did not run"; exit 1; }
+          # utcOffset: Maestro writes the start times in the runner's local time, without a time zone
           curl --fail-with-body -sS -X POST \
-            "$QUALITYLOOM_URL/api/maestro/report?runName=Maestro%20$GITHUB_REF_NAME%20%23$GITHUB_RUN_NUMBER" \
+            "$QUALITYLOOM_URL/api/maestro/report?runName=Maestro%20$GITHUB_REF_NAME%20%23$GITHUB_RUN_NUMBER&utcOffset=$(date +%z)" \
             -H "Authorization: Bearer $QUALITYLOOM_TOKEN" \
             -H "Content-Type: application/xml" \
             --data-binary @report.xml

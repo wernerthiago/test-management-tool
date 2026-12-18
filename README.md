@@ -307,7 +307,7 @@ Maestro writes a JUnit report (`maestro test --format junit --output report.xml`
 2. **Upload the report after the flows ran**, also when they failed (`maestro test` exits with an error when a flow fails). [`integrations/maestro/github-actions.yml`](integrations/maestro/github-actions.yml) is a complete GitHub Actions example; the upload itself is:
 
    ```bash
-   curl --fail-with-body -sS -X POST "$QUALITYLOOM_URL/api/maestro/report?runName=Nightly%20build" \
+   curl --fail-with-body -sS -X POST "$QUALITYLOOM_URL/api/maestro/report?runName=Nightly%20build&utcOffset=$(date +%z)" \
      -H "Authorization: Bearer $QUALITYLOOM_TOKEN" \
      -H "Content-Type: application/xml" \
      --data-binary @report.xml
@@ -318,6 +318,8 @@ Maestro writes a JUnit report (`maestro test --format junit --output report.xml`
 | `SUCCESS` | passed |
 | `WARNING` | passed, with the warning as a comment |
 | `ERROR` (the `<failure>` text) | failed, with the failure as the error message |
+
+   A flow's `timestamp` (its start) becomes the result's execution time. Maestro writes it in the runner's local time without a time zone: `utcOffset=$(date +%z)` tells QualityLoom which one (without it, the server's own time zone is assumed).
 | `CANCELED`, `STOPPED` | not run |
 | `time` (seconds) | duration |
 | several devices in one report | one run; each result's comment names its device |
@@ -464,6 +466,7 @@ Content-Type: application/json
     {
       "testCaseTitle": "string (can include TC-# identifier)",
       "status": "passed" | "failed" | "blocked" | "skipped" | "not_run" (also Playwright's "timedOut", "interrupted"),
+      "startTime": "ISO 8601 time with a zone, e.g. 2026-12-18T22:39:25.123Z (optional; when the test started)",
       "duration": "number (optional, in ms)",
       "errorMessage": "string (optional)",
       "comment": "string (optional)",
@@ -475,7 +478,7 @@ Content-Type: application/json
 ```
 
 ```
-POST /api/maestro/report?runName=...&description=...&projectId=...
+POST /api/maestro/report?runName=...&description=...&projectId=...&utcOffset=+01:00
 Authorization: Bearer <project API token>
 Content-Type: application/xml
 
@@ -494,6 +497,8 @@ Content-Type: application/xml
   "warnings": []
 }
 ```
+
+Each result is recorded as executed when it started: a Playwright result's `startTime` (the QualityLoom reporter sends it), a Maestro flow's JUnit `timestamp` (with `utcOffset`, `+01:00`, `-0500` or `Z`, as the zone of timestamps written without one; default: the server's time zone). A result without one, or with one more than 5 minutes after the upload, is recorded at the upload time. The run is completed when its last result ended (start + duration), and never after the upload.
 
 Errors: `401` missing or invalid token (including revoked tokens), `403` the token belongs to another project or its project was deleted, `400` an invalid report (the message says what is wrong; nothing is recorded), `415` (Maestro) the body was not sent as XML, `503` another upload to the same project held the numbering lock for over a minute (retry). At most 10,000 results per upload; error messages and comments longer than 16,000 characters are cut.
 

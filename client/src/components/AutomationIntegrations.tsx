@@ -227,9 +227,11 @@ export function AutomationIntegrations() {
             <p className="text-sm text-muted-foreground mt-2">
               Send the XML file as the request body with{" "}
               <code>Content-Type: application/xml</code>. Optional query
-              parameters: <code>runName</code>, <code>description</code>, and{" "}
-              <code>dryRun=true</code> to see how flows would be matched without
-              recording anything.
+              parameters: <code>runName</code>, <code>description</code>,{" "}
+              <code>utcOffset</code> (the runner&apos;s time zone, e.g.{" "}
+              <code>$(date +%z)</code>: Maestro writes each flow&apos;s start
+              time without one), and <code>dryRun=true</code> to see how flows
+              would be matched without recording anything.
             </p>
           </div>
           <div>

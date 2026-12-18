@@ -10,7 +10,11 @@ import {
   cleanTitle,
   findTestCaseReferenceInTitle,
   parseTestCaseReference,
+  parseTimestamp,
+  parseUtcOffset,
   planRun,
+  runCompletedAt,
+  startTimeBefore,
   type IngestResult,
 } from "./plan";
 
@@ -108,6 +112,97 @@ describe("cleaning", () => {
     expect(cleanDuration(Number.NaN)).toBeNull();
     expect(cleanDuration("12")).toBeNull();
     expect(cleanDuration(1e12)).toBe(2_147_483_647);
+  });
+});
+
+describe("execution times", () => {
+  it.each([
+    ["Z", 0],
+    ["UTC", 0],
+    ["+01:00", 60],
+    ["+0100", 60],
+    [" 0100", 60], // "+0100" unencoded in a query string
+    ["-05:30", -330],
+    ["+14:00", 840],
+    ["-03", -180],
+  ])("reads the UTC offset %j", (value, minutes) => {
+    expect(parseUtcOffset(value)).toBe(minutes);
+  });
+
+  it.each(["", "1", "+1", "+15:00", "+01:60", "CET", "+01:00:00"])(
+    "refuses the UTC offset %j",
+    value => {
+      expect(parseUtcOffset(value)).toBeNull();
+    }
+  );
+
+  it("reads timestamps with an offset as written, whatever offset is given", () => {
+    expect(parseTimestamp("2026-12-18T23:39:25+01:00", -300)).toEqual(
+      new Date("2026-12-18T22:39:25Z")
+    );
+    expect(parseTimestamp("2026-12-18T22:39:25.123Z")).toEqual(
+      new Date("2026-12-18T22:39:25.123Z")
+    );
+    expect(parseTimestamp("2026-12-18 22:39:25-0230")).toEqual(
+      new Date("2026-12-19T01:09:25Z")
+    );
+  });
+
+  it("reads timestamps without an offset at the given one, else in the server's time zone", () => {
+    expect(parseTimestamp("2026-12-18T23:39:25", 60)).toEqual(
+      new Date("2026-12-18T22:39:25Z")
+    );
+    expect(parseTimestamp("2026-12-18T23:39:25")).toEqual(
+      new Date(2026, 11, 18, 23, 39, 25)
+    );
+  });
+
+  it.each([
+    null,
+    "",
+    "2026-12-18",
+    "2026-02-30T10:00:00",
+    "2026-12-18T25:00:00",
+    "2026-12-18T10:00:00+99:00",
+    "18/12/2026 10:00",
+  ])("refuses the timestamp %j", value => {
+    expect(parseTimestamp(value, 0)).toBeNull();
+  });
+
+  it("keeps a start up to 5 minutes after the upload, and drops a later or missing one", () => {
+    const now = new Date("2026-12-18T12:00:00Z");
+    const at = (iso: string) => startTimeBefore(new Date(iso), now);
+    expect(at("2026-12-17T09:00:00Z")).toEqual(
+      new Date("2026-12-17T09:00:00Z")
+    );
+    expect(at("2026-12-18T12:05:00Z")).toEqual(
+      new Date("2026-12-18T12:05:00Z")
+    );
+    expect(at("2026-12-18T12:05:01Z")).toBeNull();
+    expect(startTimeBefore(null, now)).toBeNull();
+  });
+
+  it("completes a run when its last result ended, but not after the upload", () => {
+    const now = new Date("2026-12-18T12:00:00Z");
+    const run = (...executions: Array<[string | null, number | null]>) =>
+      runCompletedAt(
+        executions.map(([start, duration]) => ({
+          executedAt: start ? new Date(start) : null,
+          duration,
+        })),
+        now
+      );
+    // The first flow started earlier but ran longer
+    expect(
+      run(["2026-12-18T10:00:00Z", 90_000], ["2026-12-18T10:01:00Z", 5_000])
+    ).toEqual(new Date("2026-12-18T10:01:30Z"));
+    expect(run(["2026-12-18T10:00:00Z", null])).toEqual(
+      new Date("2026-12-18T10:00:00Z")
+    );
+    // A result without a start counts as ending at the upload
+    expect(run(["2026-12-18T10:00:00Z", 1_000], [null, 1_000])).toEqual(now);
+    expect(run(["2026-12-18T11:59:00Z", 300_000])).toEqual(now);
+    expect(run()).toEqual(now);
   });
 });
 
@@ -328,16 +423,19 @@ describe("planRun", () => {
     expect(plan.warnings).toHaveLength(1);
   });
 
-  it("keeps status, duration, error and comment, cleaned", () => {
+  it("keeps status, duration, execution time, error and comment, cleaned", () => {
+    const executedAt = new Date("2026-12-18T22:39:25Z");
     const plan = planRun(
       [],
       [
         result({
           status: "failed",
           durationMs: 1234.4,
+          executedAt,
           errorMessage: "\u001b[31mboom\u001b[0m",
           comment: "  ",
         }),
+        result({ title: "No time" }),
       ],
       ids()
     );
@@ -346,9 +444,12 @@ describe("planRun", () => {
       testCaseId: "new-1",
       status: "failed",
       duration: 1234,
+      executedAt,
       errorMessage: "boom",
       comment: null,
     });
+    // null: recorded at the upload time
+    expect(plan.executions[1].executedAt).toBeNull();
   });
 
   it("caps the number of warnings", () => {

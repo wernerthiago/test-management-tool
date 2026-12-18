@@ -21,6 +21,8 @@ import {
   MAX_RESULTS,
   TEST_CASE_PRIORITIES,
   parseTestCaseReference,
+  parseTimestamp,
+  startTimeBefore,
   type IngestResult,
 } from "./plan";
 
@@ -37,6 +39,8 @@ export type JUnitCase = {
   /** The reporter's own status attribute, e.g. Maestro's "WARNING" */
   rawStatus: string | null;
   durationMs: number | null;
+  /** When the case started, as written: its own "timestamp" attribute, else its suite's */
+  timestamp: string | null;
   /** Failure or error text */
   errorMessage: string | null;
   /** Skip reason, or a warning on a flow that passed */
@@ -160,7 +164,8 @@ function readProperties(node: XmlNode): Record<string, string> {
 
 function readCase(
   node: XmlNode,
-  suite: { name: string | null; device: string | null }
+  suite: { name: string | null; device: string | null },
+  suiteTimestamp: string | null
 ): JUnitCase {
   const failures = [...asList(node.failure), ...asList(node.error)];
   const skipped = asList(node.skipped);
@@ -203,6 +208,7 @@ function readCase(
     status,
     rawStatus,
     durationMs: seconds(attribute(node, "time")),
+    timestamp: attribute(node, "timestamp") ?? suiteTimestamp,
     errorMessage,
     note,
     properties: readProperties(node),
@@ -241,7 +247,8 @@ export function parseJUnitXml(input: string): JUnitReport {
   }
 
   const report: JUnitReport = { suites: [], cases: [] };
-  const visit = (suiteNode: XmlNode) => {
+  const visit = (suiteNode: XmlNode, parentTimestamp: string | null) => {
+    const timestamp = attribute(suiteNode, "timestamp") ?? parentTimestamp;
     const suite = {
       name: attribute(suiteNode, "name"),
       device: attribute(suiteNode, "device"),
@@ -253,11 +260,11 @@ export function parseJUnitXml(input: string): JUnitReport {
           `Too many test cases: at most ${MAX_RESULTS} per upload`
         );
       }
-      report.cases.push(readCase(testcase, suite));
+      report.cases.push(readCase(testcase, suite, timestamp));
     }
-    asList(suiteNode.testsuite).forEach(visit);
+    asList(suiteNode.testsuite).forEach(child => visit(child, timestamp));
   };
-  roots.forEach(visit);
+  roots.forEach(root => visit(root, null));
   if (!report.cases.length)
     throw new JUnitParseError("The report contains no test cases");
   return report;
@@ -275,16 +282,30 @@ function locationLabel(report: JUnitReport): (c: JUnitCase) => string | null {
 /**
  * Report → results to ingest. A case links to an existing QualityLoom case through, in order: a `testCaseId`
  * property ("TC-12"; set under `properties:` in a Maestro flow), an id of the form "TC-12" (Maestro's `junitId`),
- * then the usual title rules (a TC-n in the name, the exact title).
+ * then the usual title rules (a TC-n in the name, the exact title). A case's start time ("timestamp") becomes the
+ * result's execution time.
  */
-export function junitToResults(report: JUnitReport): IngestResult[] {
+export function junitToResults(
+  report: JUnitReport,
+  options: {
+    /** Zone of timestamps written without one, in minutes east of UTC; default: the server's time zone */
+    utcOffsetMinutes?: number | null;
+    /** The upload time */
+    now?: Date;
+  } = {}
+): IngestResult[] {
   const location = locationLabel(report);
+  const now = options.now ?? new Date();
   return report.cases.map(c => {
     const priority = c.properties.priority?.toLowerCase();
     return {
       title: c.name,
       status: c.status,
       durationMs: c.durationMs,
+      executedAt: startTimeBefore(
+        parseTimestamp(c.timestamp, options.utcOffsetMinutes),
+        now
+      ),
       errorMessage: c.errorMessage,
       comment: [location(c), c.note].filter(Boolean).join("\n") || null,
       testCaseNumber:
