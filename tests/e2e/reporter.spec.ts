@@ -155,7 +155,8 @@ test.describe('Playwright reporter API tokens', () => {
     const token = await utils.createApiTokenForProject(projectId);
 
     // Browser tests of this server's sign-in page (tests/reporters/playwright), reported by the real reporter
-    const sampleStartedAt = Math.floor(Date.now() / 1000) * 1000; // the columns keep whole seconds
+    // MySQL rounds stored times to the second: a time read back is up to 500 ms off
+    const sampleStartedAt = Date.now() - 500;
     const { output } = await runPlaywrightSample({ baseUrl, token, runName: 'Sample suite' });
     const sampleEndedAt = Date.now();
 
@@ -200,14 +201,14 @@ test.describe('Playwright reporter API tokens', () => {
     const executedAt = executions.map(e => Date.parse(e.executedAt!));
     for (const time of executedAt) {
       expect(time).toBeGreaterThanOrEqual(sampleStartedAt);
-      expect(time).toBeLessThan(sampleEndedAt);
+      expect(time).toBeLessThanOrEqual(sampleEndedAt + 500);
     }
     expect(new Set(executedAt).size).toBeGreaterThan(1);
-    // Completed when its last test ended
+    // Completed when its last test ended (from rounded starts, so up to 1 s off either way)
     const lastEnd = Math.max(...executions.map(e => Date.parse(e.executedAt!) + e.duration!));
-    // (the columns keep whole seconds: each start is up to 1 s earlier than it was)
-    expect(Date.parse(run.completedAt!)).toBeGreaterThanOrEqual(Math.floor(lastEnd / 1000) * 1000);
-    expect(Date.parse(run.completedAt!)).toBeLessThan(Math.min(lastEnd + 1000, sampleEndedAt));
+    const completedAt = Date.parse(run.completedAt!);
+    expect(Math.abs(completedAt - lastEnd)).toBeLessThan(1000);
+    expect(completedAt).toBeLessThanOrEqual(sampleEndedAt + 500);
     const cases = await utils.getTestCasesWithType(projectId);
     expect(cases).toHaveLength(12);
     // Every case that got a result is now automated; TC-4 got none

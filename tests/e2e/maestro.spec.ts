@@ -100,7 +100,8 @@ test.describe("Maestro results", () => {
     const token = await utils.createApiTokenForProject(projectId);
 
     // `maestro test` on tests/reporters/maestro/flows: web flows of this server's sign-in page, in headless Chrome
-    const flowsStartedAt = Math.floor(Date.now() / 1000) * 1000; // the column keeps whole seconds
+    // Maestro's timestamps are whole seconds, and MySQL rounds stored times to the second
+    const flowsStartedAt = Math.floor(Date.now() / 1000) * 1000;
     const flows = await runMaestroFlows({ maestro: maestro!, appUrl: baseUrl });
     const flowsEndedAt = Date.now();
     // One flow fails on purpose, so Maestro exits with 1 (the workflow uploads the report anyway)
@@ -158,7 +159,7 @@ test.describe("Maestro results", () => {
     expect(Date.parse(run.completedAt!)).toBeGreaterThanOrEqual(
       Math.max(...executedAt)
     );
-    expect(Date.parse(run.completedAt!)).toBeLessThan(flowsEndedAt);
+    expect(Date.parse(run.completedAt!)).toBeLessThanOrEqual(flowsEndedAt + 500);
     const cases = await utils.getTestCasesWithType(projectId);
     expect(cases.map(c => c.type)).toEqual(Array(4).fill("automated"));
     expect(cases[3]).toMatchObject({
