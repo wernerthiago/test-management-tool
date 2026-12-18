@@ -56,9 +56,11 @@ async function resolveConnectionConfig(databaseUrl?: string) {
   return parsed;
 }
 
+// timezone 'Z': the app (drizzle) writes and reads TIMESTAMP columns as UTC wall-clock time, so Dates passed to or read
+// from these connections must be too; mysql2's default ('local') would shift them by this machine's UTC offset
 async function connect() {
   const cfg = await resolveConnectionConfig();
-  return mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user ?? 'root', password: cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password', database: cfg.database });
+  return mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user ?? 'root', password: cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password', database: cfg.database, timezone: 'Z' });
 }
 
 /** Low bcrypt cost keeps tests fast; the app verifies any cost. */
@@ -68,7 +70,7 @@ export async function createTestUser({ id, name, email, password, role, mustChan
   const cfg = await resolveConnectionConfig();
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database, timezone: 'Z' });
   const userId = id ?? nanoid();
   const userEmail = (email ?? `${userId}@example.com`).toLowerCase();
   const passwordHash = password ? await hashTestPassword(password) : '';
@@ -81,7 +83,7 @@ export async function createTestProject({ id, name, createdBy, teamId }: { id?: 
   const cfg = await resolveConnectionConfig();
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database, timezone: 'Z' });
   const projectId = id ?? nanoid();
   await conn.query('INSERT INTO projects (id, name, description, createdBy, teamId) VALUES (?, ?, ?, ?, ?)', [projectId, name ?? 'Test Project', '', createdBy ?? '', teamId ?? null]);
   await conn.end();
@@ -158,7 +160,7 @@ export async function createCustomField({
   const cfg = await resolveConnectionConfig();
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database, timezone: 'Z' });
   const fieldId = id ?? nanoid();
   await conn.query('INSERT INTO customFields (id, projectId, name, fieldType, options, isRequired) VALUES (?, ?, ?, ?, ?, ?)', [fieldId, projectId, name, fieldType, options ?? null, isRequired ?? false]);
   await conn.end();
@@ -169,7 +171,7 @@ export async function clearAllTables() {
   const cfg = await resolveConnectionConfig();
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database, timezone: 'Z' });
   const tables = ['reportShares','testExecutions','testRuns','testCaseCustomFieldValues','gherkinScenarios','testSteps','testCases','folders','projects','teams','users','customFields'];
   for (const t of tables) {
     try { await conn.query(`DELETE FROM ${t}`); } catch (e) { /* ignore */ }
@@ -195,7 +197,7 @@ export async function createTestRun({
   const cfg = await resolveConnectionConfig();
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database, timezone: 'Z' });
   
   const testRunId = id ?? nanoid();
   const runNum = runNumber ?? 1;
@@ -231,7 +233,7 @@ export async function createTestCase({
   const cfg = await resolveConnectionConfig();
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database, timezone: 'Z' });
   
   const testCaseId = id ?? nanoid();
   const caseNum = caseNumber ?? 1;
@@ -269,7 +271,7 @@ export async function createTestExecution({
   const cfg = await resolveConnectionConfig();
   const user = cfg.user ?? 'root';
   const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database, timezone: 'Z' });
   
   const executionId = id ?? nanoid();
   const execStatus = status ?? 'not_run';
