@@ -12,7 +12,12 @@ import {
   junitToResults,
   parseJUnitXml,
 } from "./ingest/junit";
-import { MAX_RUN_NAME_LENGTH, cleanText, truncate } from "./ingest/plan";
+import {
+  MAX_RUN_NAME_LENGTH,
+  cleanText,
+  parseUtcOffset,
+  truncate,
+} from "./ingest/plan";
 
 const router = Router();
 
@@ -31,7 +36,9 @@ function queryText(value: unknown): string | null {
 /**
  * POST /api/maestro/report — the JUnit report written by `maestro test --format junit --output report.xml`,
  * sent as the raw request body (Content-Type: application/xml).
- * Query: runName, description, projectId (optional, must match the token's project), dryRun=true (match only).
+ * Query: runName, description, projectId (optional, must match the token's project), dryRun=true (match only),
+ * utcOffset ("+01:00", "+0100", "Z": the zone of the report's timestamps, which Maestro writes in the runner's local
+ * time without one; default: the server's time zone).
  */
 router.post(
   "/report",
@@ -52,6 +59,20 @@ router.post(
   express.text({ type: XML_TYPES, limit: "50mb" }),
   async (req, res) => {
     try {
+      let utcOffsetMinutes: number | null = null;
+      if (req.query.utcOffset !== undefined) {
+        utcOffsetMinutes =
+          typeof req.query.utcOffset === "string"
+            ? parseUtcOffset(req.query.utcOffset)
+            : null;
+        if (utcOffsetMinutes === null)
+          return res.status(400).json({
+            success: false,
+            error:
+              "utcOffset must be a UTC offset such as +01:00, -0500 or Z (the output of `date +%z`)",
+          });
+      }
+
       if (typeof req.body !== "string") {
         return res.status(415).json({
           success: false,
@@ -83,7 +104,7 @@ router.post(
           queryText(req.query.description) ??
           `Automated test run from Maestro${devices ? ` on ${devices}` : ""} - ${new Date().toISOString()}`,
         dryRun: isTruthyParam(req.query.dryRun),
-        results: junitToResults(report),
+        results: junitToResults(report, { utcOffsetMinutes }),
       });
       return res.json(ingestResponse(req, outcome));
     } catch (error) {

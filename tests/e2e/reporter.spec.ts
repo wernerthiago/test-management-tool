@@ -108,6 +108,21 @@ test.describe('Playwright reporter API tokens', () => {
     expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
   });
 
+  test('should reject a result whose start time has no time zone and record nothing', async ({ page, utils }) => {
+    const token = await utils.createApiTokenForProject(projectId);
+
+    const res = await report(
+      page.request,
+      baseUrl,
+      { runName: 'Invalid', results: [{ testCaseTitle: 'x', status: 'passed', startTime: '2026-12-18T22:39:25' }] },
+      token
+    );
+
+    expect(res.status()).toBe(400);
+    expect((await res.json()).error).toContain('results.0.startTime: must be an ISO 8601 time with a zone');
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+  });
+
   test('should show how results would be matched without recording anything on a dry run', async ({ page, utils }) => {
     await utils.createTestCase({ projectId, caseNumber: 1, title: 'Reporter passes', createdBy: userId });
     const token = await utils.createApiTokenForProject(projectId);
@@ -140,7 +155,9 @@ test.describe('Playwright reporter API tokens', () => {
     const token = await utils.createApiTokenForProject(projectId);
 
     // Browser tests of this server's sign-in page (tests/reporters/playwright), reported by the real reporter
+    const sampleStartedAt = Math.floor(Date.now() / 1000) * 1000; // the columns keep whole seconds
     const { output } = await runPlaywrightSample({ baseUrl, token, runName: 'Sample suite' });
+    const sampleEndedAt = Date.now();
 
     expect(output).toContain(`[QualityLoom] Recorded 12 results as TR-1: ${baseUrl}/test-runs/`);
     expect(output.split('\n').filter(line => line.includes('[QualityLoom] Warning'))).toEqual(
@@ -153,7 +170,11 @@ test.describe('Playwright reporter API tokens', () => {
     expect(run).toMatchObject({ runNumber: 1, name: 'Sample suite', createdBy: 'playwright-reporter', executions: 12 });
     const executions = await utils.getExecutionsByRun(run.id);
     const chromium = 'Playwright project: chromium';
-    expect(executions.map(e => [e.testCaseNumber, e.title, e.status, e.comment])).toEqual([
+    // A case's results are listed in the order they started, which parallel workers vary: compare them by project
+    const byProject = [...executions].sort(
+      (a, b) => a.testCaseNumber - b.testCaseNumber || (a.comment ?? '').localeCompare(b.comment ?? '')
+    );
+    expect(byProject.map(e => [e.testCaseNumber, e.title, e.status, e.comment])).toEqual([
       [1, 'Sign-in form', 'passed', chromium], // "TC-1" in the title
       [2, 'Account help', 'passed', chromium], // @TC-2 tag
       [3, 'Sign-in prompt', 'passed', chromium], // testCaseId annotation
@@ -175,6 +196,18 @@ test.describe('Playwright reporter API tokens', () => {
     expect(failure.errorMessage).not.toContain('\u001b');
     expect(executions.find(e => e.testCaseNumber === 8)!.errorMessage).toContain('Test timeout of 3000ms exceeded');
     expect(executions.every(e => e.executedBy === 'playwright-reporter' && e.duration !== null)).toBe(true);
+    // Executed when each test started (the reporter's startTime), not when the results were uploaded
+    const executedAt = executions.map(e => Date.parse(e.executedAt!));
+    for (const time of executedAt) {
+      expect(time).toBeGreaterThanOrEqual(sampleStartedAt);
+      expect(time).toBeLessThan(sampleEndedAt);
+    }
+    expect(new Set(executedAt).size).toBeGreaterThan(1);
+    // Completed when its last test ended
+    const lastEnd = Math.max(...executions.map(e => Date.parse(e.executedAt!) + e.duration!));
+    // (the columns keep whole seconds: each start is up to 1 s earlier than it was)
+    expect(Date.parse(run.completedAt!)).toBeGreaterThanOrEqual(Math.floor(lastEnd / 1000) * 1000);
+    expect(Date.parse(run.completedAt!)).toBeLessThan(Math.min(lastEnd + 1000, sampleEndedAt));
     const cases = await utils.getTestCasesWithType(projectId);
     expect(cases).toHaveLength(12);
     // Every case that got a result is now automated; TC-4 got none
@@ -194,8 +227,10 @@ test.describe('Playwright reporter API tokens', () => {
     await expect(await runPage.openExecutionError(6)).toContainText("Locator: getByRole('link', { name: 'Reset your password' })");
     await expect(await runPage.openExecutionError(8)).toContainText('Test timeout of 3000ms exceeded');
     // Which browser failed
-    await expect(await runPage.openExecutionDetails(10, 0)).toHaveText(chromium);
-    const onPhone = await runPage.openExecutionDetails(10, 1);
+    const tc10 = executions.filter(e => e.testCaseNumber === 10);
+    const phoneRow = tc10.findIndex(e => e.comment === 'Playwright project: Mobile Chrome');
+    await expect(await runPage.openExecutionDetails(10, 1 - phoneRow)).toHaveText(chromium);
+    const onPhone = await runPage.openExecutionDetails(10, phoneRow);
     await expect(onPhone).toContainText('Playwright project: Mobile Chrome');
     await expect(onPhone).toContainText('toBeLessThanOrEqual');
   });

@@ -91,6 +91,52 @@ describe("parseJUnitXml: Maestro reports", () => {
   it("describes the devices for the run description", () => {
     expect(describeDevices(report)).toBe("Pixel 7 - API 34 (emulator-5554)");
   });
+
+  it("takes each flow's start time from its timestamp, in the runner's UTC offset", () => {
+    const results = junitToResults(report, {
+      utcOffsetMinutes: 60,
+      now: new Date("2026-12-17T12:00:00Z"),
+    });
+
+    expect(report.cases[0].timestamp).toBe("2026-12-17T10:15:30");
+    expect(results[0].executedAt).toEqual(new Date("2026-12-17T09:15:30Z"));
+    expect(results.every(r => r.executedAt instanceof Date)).toBe(true);
+  });
+});
+
+describe("execution times", () => {
+  const at = (attributes: string) =>
+    junitToResults(
+      parseJUnitXml(
+        suite(
+          `<testcase name="t" ${attributes}/>`,
+          'name="s" timestamp="2026-12-18T10:00:00Z"'
+        )
+      ),
+      { utcOffsetMinutes: 0, now: new Date("2026-12-18T12:00:00Z") }
+    )[0].executedAt;
+
+  it("uses the suite's timestamp when the case has none, the case's own otherwise", () => {
+    expect(at("")).toEqual(new Date("2026-12-18T10:00:00Z"));
+    expect(at('timestamp="2026-12-18T11:00:00Z"')).toEqual(
+      new Date("2026-12-18T11:00:00Z")
+    );
+  });
+
+  it("falls back to the upload time for a start in the future or an unreadable one", () => {
+    expect(at('timestamp="2026-12-18T12:04:59Z"')).toEqual(
+      new Date("2026-12-18T12:04:59Z")
+    );
+    expect(at('timestamp="2026-12-18T12:05:01Z"')).toBeNull();
+    expect(at('timestamp="yesterday"')).toBeNull();
+  });
+
+  it("falls back to the upload time without any timestamp", () => {
+    const [result] = junitToResults(
+      parseJUnitXml(suite('<testcase name="t"/>'))
+    );
+    expect(result.executedAt).toBeNull();
+  });
 });
 
 describe("parseJUnitXml: other JUnit producers", () => {

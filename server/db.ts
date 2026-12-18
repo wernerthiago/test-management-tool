@@ -3,6 +3,7 @@ import { eq, desc, and, asc, sql, inArray, isNotNull, type SQL } from "drizzle-o
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import { nanoid } from "nanoid";
+import { runCompletedAt } from "./ingest/plan";
 import {
   InsertUser,
   users,
@@ -500,8 +501,8 @@ export async function getTestExecutionsByRun(testRunId: string) {
     .leftJoin(testCases, eq(testExecutions.testCaseId, testCases.id))
     .where(eq(testExecutions.testRunId, testRunId))
     // In case order, as the HTML report lists them (ids are random, so the table order alone would be arbitrary).
-    // A case with several results in one upload (browsers, devices) lists them by their comment, which names the browser
-    // or device, and the id keeps even that order stable
+    // A case with several results in one upload (browsers, devices) lists them in the order they started, then by their
+    // comment, which names the browser or device, and the id keeps even that order stable
     .orderBy(
       asc(testCases.testCaseNumber),
       asc(testExecutions.executedAt),
@@ -782,6 +783,8 @@ export type AutomationRunPlan = {
     testCaseId: string;
     status: ExecutionStatus;
     duration: number | null;
+    /** When the test ran, from the report; null: the upload time */
+    executedAt: Date | null;
     comment: string | null;
     errorMessage: string | null;
   }>;
@@ -889,7 +892,7 @@ export async function recordAutomationRun(input: {
         name: input.name,
         description: input.description,
         createdBy: input.actor,
-        completedAt: now,
+        completedAt: runCompletedAt(plan.executions, now),
       };
       await tx.insert(testRuns).values(run);
 
@@ -899,7 +902,7 @@ export async function recordAutomationRun(input: {
         testCaseId: e.testCaseId,
         status: e.status,
         executedBy: input.actor,
-        executedAt: now,
+        executedAt: e.executedAt ?? now,
         duration: e.duration,
         comment: e.comment,
         errorMessage: e.errorMessage,

@@ -339,18 +339,21 @@ export async function createApiTokenForProject(projectId: string, name = 'e2e to
 export async function getTestRunsByProject(projectId: string) {
   const conn = await connect();
   const [rows] = await conn.query(
-    'SELECT id, runNumber, name, description, createdBy, (SELECT COUNT(*) FROM testExecutions e WHERE e.testRunId = r.id) AS executions FROM testRuns r WHERE projectId = ? ORDER BY runNumber',
+    // completedAt as ISO UTC, as in getExecutionsByRun
+    "SELECT id, runNumber, name, description, createdBy, DATE_FORMAT(completedAt, '%Y-%m-%dT%H:%i:%sZ') AS completedAt, (SELECT COUNT(*) FROM testExecutions e WHERE e.testRunId = r.id) AS executions FROM testRuns r WHERE projectId = ? ORDER BY runNumber",
     [projectId]
   );
   await conn.end();
-  return rows as Array<{ id: string; runNumber: number; name: string; description: string | null; createdBy: string; executions: number }>;
+  return rows as Array<{ id: string; runNumber: number; name: string; description: string | null; createdBy: string; completedAt: string | null; executions: number }>;
 }
 
-/** A run's results with their cases, as an upload recorded them, in the run page's order (TC number, then comment). */
+/** A run's results with their cases, as an upload recorded them, in the run page's order (TC number, start time, comment). */
 export async function getExecutionsByRun(testRunId: string) {
   const conn = await connect();
   const [rows] = await conn.query(
-    `SELECT c.testCaseNumber, c.title, e.status, e.duration, e.errorMessage, e.comment, e.executedBy
+    // executedAt as ISO UTC: the app writes the column as UTC wall-clock time, which mysql2 would read as local time
+    `SELECT c.testCaseNumber, c.title, e.status, e.duration, e.errorMessage, e.comment, e.executedBy,
+            DATE_FORMAT(e.executedAt, '%Y-%m-%dT%H:%i:%sZ') AS executedAt
        FROM testExecutions e JOIN testCases c ON c.id = e.testCaseId
       WHERE e.testRunId = ? ORDER BY c.testCaseNumber, e.executedAt, e.comment, e.id`,
     [testRunId]
@@ -364,6 +367,7 @@ export async function getExecutionsByRun(testRunId: string) {
     errorMessage: string | null;
     comment: string | null;
     executedBy: string | null;
+    executedAt: string | null;
   }>;
 }
 

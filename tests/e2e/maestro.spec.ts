@@ -100,7 +100,9 @@ test.describe("Maestro results", () => {
     const token = await utils.createApiTokenForProject(projectId);
 
     // `maestro test` on tests/reporters/maestro/flows: web flows of this server's sign-in page, in headless Chrome
+    const flowsStartedAt = Math.floor(Date.now() / 1000) * 1000; // the column keeps whole seconds
     const flows = await runMaestroFlows({ maestro: maestro!, appUrl: baseUrl });
+    const flowsEndedAt = Date.now();
     // One flow fails on purpose, so Maestro exits with 1 (the workflow uploads the report anyway)
     expect(flows.output).toContain("1/4 Flow Failed");
     expect(flows.code, flows.output).toBe(1);
@@ -145,6 +147,18 @@ test.describe("Maestro results", () => {
         e => e.executedBy === "maestro-reporter" && e.duration! > 0
       )
     ).toBe(true);
+    // Executed when each flow started (the report's timestamps), not when the report was uploaded
+    const executedAt = executions.map(e => Date.parse(e.executedAt!));
+    for (const time of executedAt) {
+      expect(time).toBeGreaterThanOrEqual(flowsStartedAt);
+      expect(time).toBeLessThan(flowsEndedAt);
+    }
+    expect(new Set(executedAt).size).toBeGreaterThan(1);
+    // Completed when its last flow ended: after the last start, before the upload
+    expect(Date.parse(run.completedAt!)).toBeGreaterThanOrEqual(
+      Math.max(...executedAt)
+    );
+    expect(Date.parse(run.completedAt!)).toBeLessThan(flowsEndedAt);
     const cases = await utils.getTestCasesWithType(projectId);
     expect(cases.map(c => c.type)).toEqual(Array(4).fill("automated"));
     expect(cases[3]).toMatchObject({
@@ -211,6 +225,8 @@ test.describe("Maestro results", () => {
       token,
       refName: "main",
       runNumber: "42",
+      // UTC+05:45, unlike this server's zone: the step must send the runner's offset with the report
+      timeZone: "Asia/Kathmandu",
     });
 
     expect(code, output).toBe(0);
@@ -243,6 +259,17 @@ test.describe("Maestro results", () => {
     expect(executions[3].errorMessage).toBe(
       'Assertion is false: "Order confirmed" is visible'
     );
+    // Each flow's timestamp, written in the runner's local time (10:15:30 at +05:45 is 04:30:30 UTC)
+    expect(executions.map(e => e.executedAt)).toEqual([
+      "2026-12-17T04:30:30Z",
+      "2026-12-17T04:30:38Z",
+      "2026-12-17T04:31:05Z",
+      "2026-12-17T04:30:43Z",
+      "2026-12-17T04:30:56Z",
+      "2026-12-17T04:31:05Z",
+    ]);
+    // Completed when the last flow ended: the onboarding flow, started 04:31:05 and running 7.243 s
+    expect(run.completedAt).toBe("2026-12-17T04:31:12Z");
     expect(executions[4].comment).toBe(
       "Warning: the flow passed with warnings"
     );
@@ -307,6 +334,22 @@ test.describe("Maestro results", () => {
 
     expect(res.status()).toBe(400);
     expect((await res.json()).error).toMatch(/^Malformed XML at line 1/);
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+  });
+
+  test("should reject an invalid utcOffset and record nothing", async ({
+    page,
+    utils,
+  }) => {
+    const token = await utils.createApiTokenForProject(projectId);
+
+    const res = await upload(page.request, baseUrl, {
+      token,
+      query: "?utcOffset=CET",
+    });
+
+    expect(res.status()).toBe(400);
+    expect((await res.json()).error).toMatch(/^utcOffset must be a UTC offset/);
     expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
   });
 

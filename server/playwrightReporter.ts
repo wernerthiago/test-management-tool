@@ -14,6 +14,7 @@ import {
   TEST_CASE_PRIORITIES,
   cleanText,
   parseTestCaseReference,
+  parseTimestamp,
   truncate,
   type IngestResult,
 } from "./ingest/plan";
@@ -53,6 +54,17 @@ const resultSchema = z.object({
       }
       return status;
     }),
+  /** When the test started: ISO 8601 with a zone, as Playwright's startTime.toISOString() writes it */
+  startTime: z
+    .string()
+    .nullish()
+    .refine(
+      value =>
+        value == null ||
+        (/(Z|[+-]\d{2}:?\d{2})$/i.test(value.trim()) &&
+          parseTimestamp(value) !== null),
+      'must be an ISO 8601 time with a zone, e.g. "2026-12-18T22:39:25.123Z"'
+    ),
   duration: z.number().nullish(),
   errorMessage: z.string().nullish(),
   comment: z.string().nullish(),
@@ -92,8 +104,8 @@ function describeIssues(error: z.ZodError) {
  * POST /api/playwright/report — JSON results from the QualityLoom Playwright reporter
  * (integrations/playwright/qualityloom-reporter.ts, also shown in Settings > Automation).
  * Body: { runName, description?, projectId?, results: [{ testCaseTitle, suitePath?, playwrightProject?, status?,
- * duration?, errorMessage?, comment?, testCaseId?, priority? }] }. Add ?dryRun=true to see how results would be matched
- * without recording anything.
+ * startTime?, duration?, errorMessage?, comment?, testCaseId?, priority? }] }. Add ?dryRun=true to see how results
+ * would be matched without recording anything.
  */
 router.post("/report", async (req, res) => {
   try {
