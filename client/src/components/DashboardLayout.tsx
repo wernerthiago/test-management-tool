@@ -119,7 +119,7 @@ function DashboardLayoutContent({
   children,
   setSidebarWidth,
 }: DashboardLayoutContentProps) {
-  const { user, logout } = useAuth();
+  const { user, logout, logoutEverywhere } = useAuth();
   const [location, setLocation] = useLocation();
   const { state, toggleSidebar } = useSidebar();
   const isCollapsed = state === "collapsed";
@@ -279,6 +279,14 @@ function DashboardLayoutContent({
                 >
                   <LogOut className="mr-2 h-4 w-4" />
                   <span>Sign out</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={logoutEverywhere}
+                  className="cursor-pointer text-destructive focus:text-destructive"
+                  data-testid="sign-out-everywhere"
+                >
+                  <LogOut className="mr-2 h-4 w-4" />
+                  <span>Sign out everywhere</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

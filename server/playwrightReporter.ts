@@ -1,4 +1,4 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { z } from "zod";
 import {
   authenticateReporter,
@@ -6,6 +6,7 @@ import {
   ingestRun,
   isTruthyParam,
   sendIngestError,
+  WRONG_PROJECT_ERROR,
 } from "./ingest/ingest";
 import {
   EXECUTION_STATUSES,
@@ -107,47 +108,62 @@ function describeIssues(error: z.ZodError) {
  * startTime?, duration?, errorMessage?, comment?, testCaseId?, priority? }] }. Add ?dryRun=true to see how results
  * would be matched without recording anything.
  */
-router.post("/report", async (req, res) => {
-  try {
-    const auth = await authenticateReporter(req, req.body?.projectId);
-    if (!auth.ok)
-      return res
-        .status(auth.status)
-        .json({ success: false, error: auth.error });
+router.post(
+  "/report",
+  // Check the token before reading a body of up to 50 MB (the app-wide JSON parser does not run here)
+  async (req, res, next) => {
+    try {
+      const auth = await authenticateReporter(req);
+      if (!auth.ok)
+        return res
+          .status(auth.status)
+          .json({ success: false, error: auth.error });
+      res.locals.projectId = auth.projectId;
+      next();
+    } catch (error) {
+      sendIngestError(res, "playwright", error);
+    }
+  },
+  express.json({ limit: "50mb" }),
+  async (req, res) => {
+    try {
+      const projectId = res.locals.projectId as string;
+      if (req.body?.projectId && req.body.projectId !== projectId) {
+        return res
+          .status(403)
+          .json({ success: false, error: WRONG_PROJECT_ERROR });
+      }
 
-    if (!req.body?.runName || !Array.isArray(req.body?.results)) {
-      return res
-        .status(400)
-        .json({
+      if (!req.body?.runName || !Array.isArray(req.body?.results)) {
+        return res.status(400).json({
           success: false,
           error: "Missing required fields: runName, results",
         });
-    }
-    const parsed = bodySchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res
-        .status(400)
-        .json({
+      }
+      const parsed = bodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
           success: false,
           error: `Invalid report: ${describeIssues(parsed.error)}`,
         });
-    }
-    const body = parsed.data;
+      }
+      const body = parsed.data;
 
-    const outcome = await ingestRun({
-      projectId: auth.projectId,
-      source: "playwright",
-      name: truncate(body.runName, MAX_RUN_NAME_LENGTH),
-      description:
-        cleanText(body.description) ??
-        `Automated test run from Playwright - ${new Date().toISOString()}`,
-      dryRun: isTruthyParam(req.query.dryRun),
-      results: playwrightToResults(body.results),
-    });
-    return res.json(ingestResponse(req, outcome));
-  } catch (error) {
-    return sendIngestError(res, "playwright", error);
+      const outcome = await ingestRun({
+        projectId,
+        source: "playwright",
+        name: truncate(body.runName, MAX_RUN_NAME_LENGTH),
+        description:
+          cleanText(body.description) ??
+          `Automated test run from Playwright - ${new Date().toISOString()}`,
+        dryRun: isTruthyParam(req.query.dryRun),
+        results: playwrightToResults(body.results),
+      });
+      return res.json(ingestResponse(req, outcome));
+    } catch (error) {
+      return sendIngestError(res, "playwright", error);
+    }
   }
-});
+);
 
 export default router;

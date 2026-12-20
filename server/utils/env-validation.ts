@@ -26,6 +26,14 @@ export function validateEnvironment() {
     process.exit(1);
   }
 
+  for (const name of ["SESSION_IDLE_TIMEOUT_HOURS", "SESSION_MAX_AGE_DAYS"]) {
+    const value = process.env[name];
+    if (value !== undefined && value.trim() !== "" && !(Number.isFinite(Number(value)) && Number(value) > 0)) {
+      console.error(`❌ ${name} must be a positive number.`);
+      process.exit(1);
+    }
+  }
+
   // The placeholder from .env.example is public; it must never sign sessions in production
   if (process.env.NODE_ENV === "production" && (process.env.JWT_SECRET ?? "").startsWith("your-super-secret")) {
     console.error("❌ JWT_SECRET is still the example placeholder. Generate one, e.g. `openssl rand -hex 32`.");

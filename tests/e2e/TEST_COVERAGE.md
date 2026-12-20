@@ -13,20 +13,22 @@ This document provides a complete overview of the e2e test coverage for QualityL
 
 | Page/Feature | Total Tests | Status | Coverage Level | Test File |
 |--------------|-------------|--------|----------------|-----------|
-| Home / health checks | 2 | ✅ Passing | App loads, `/health` OK, `/health/ready` reports the database | `home.spec.ts` |
+| Home / health checks | 4 | ✅ Passing | App loads, `/health` OK, `/health/ready` reports the database, security headers (CSP, HSTS, framing, nosniff, no `X-Powered-By`), report pages keep their stricter CSP | `home.spec.ts` |
 | Projects | 2 | ✅ Passing | Project deletion removes everything in the project, and nothing else | `projects.spec.ts` |
 | Teams | 12 | ✅ Passing | Create, rename, add a project, move projects between teams and out of them, delete only a team without projects, collapse and expand sections (one, "No team", all at once; kept after a reload) | `teams.spec.ts` |
 | Settings: folders and custom fields | 6 | ✅ Passing | Deleting a folder moves its test cases and subfolders to its parent or the root; deleting a custom field deletes its values | `settings.spec.ts` |
 | Test Cases | 29 (1 skipped) | ✅ Passing | ~94% | `testcases.spec.ts` |
 | Test Runs | 45 (5 skipped) | ✅ Passing | ~95% | `testruns.spec.ts` |
-| Authentication | 7 | ✅ Passing | Login, first-login password change, sign out | `auth.spec.ts` |
-| Admin Panel | 9 | ✅ Passing | Users, roles, temporary passwords | `admin.spec.ts` |
-| Playwright reporter | 12 | ✅ Passing | Token auth on `/api/playwright/report`, create/revoke in Settings, validation (status, start time without a zone), dry run, real browser tests (describe blocks, two projects) run by `playwright test` through the reporter and checked on the run page, with their start times and the run's end, reporter download | `reporter.spec.ts` |
+| Authentication | 16 | ✅ Passing | Login, first-login password change, sign out, form-encoded and oversized login requests refused, sessions (stored at login, ended by sign out, sign out everywhere, password change, idle timeout, maximum age; old-format cookies refused) | `auth.spec.ts` |
+| Admin Panel | 10 | ✅ Passing | Users, roles, temporary passwords, a reset ends the user's sessions | `admin.spec.ts` |
+| Playwright reporter | 14 | ✅ Passing | Token auth on `/api/playwright/report` (checked before a large body is read; uploads over 1 MB accepted), create/revoke in Settings, validation (status, start time without a zone), dry run, real browser tests (describe blocks, two projects) run by `playwright test` through the reporter and checked on the run page, with their start times and the run's end, reporter download | `reporter.spec.ts` |
 | Maestro results | 11 | ✅ Passing | `/api/maestro/report`: real flows run by `maestro test` and uploaded by the documented CI step, checked on the run page; a device report; status mapping and linking, execution times from the report's timestamps, token, content type, malformed XML, invalid `utcOffset` and DOCTYPE rejection, dry run, simultaneous uploads, Settings | `maestro.spec.ts` |
 | Run reports (HTML export, public links) | 15 | ✅ Passing | HTML export, public `/share/runs/:token` links: create, replace, disable, expiry, cleanup, escaping, headers, views recorded at most once a minute | `sharing.spec.ts` |
-| **Total** | **143** (137 run, 6 skipped) | ✅ | - | - |
+| **Total** | **164** (158 run, 6 skipped) | ✅ | - | - |
 
-The HTML report renderer and the share-link helpers also have unit tests (`pnpm test`): `server/reports/runReport.test.ts` (escaping of every field, self-contained output, row order, totals, folder paths, file names, durations) and `server/reports/shareLinks.test.ts` (token shape, expiry, the `PUBLIC_SHARE_LINKS` switch).
+Every E2E test also fails if the browser reports a Content-Security-Policy violation on any page it opened (automatic `noCspViolations` fixture in `fixtures.ts`).
+
+The HTML report renderer and the share-link helpers also have unit tests (`pnpm test`): `server/reports/runReport.test.ts` (escaping of every field, self-contained output, row order, totals, folder paths, file names, durations) and `server/reports/shareLinks.test.ts` (token shape, expiry, the `PUBLIC_SHARE_LINKS` switch); session rules and the CSP are unit tested in `server/utils/session.test.ts` (secrets, hashing, idle timeout, maximum age, environment settings) and `server/_core/securityHeaders.test.ts` (production and development policies, logo host).
 
 Result ingestion has unit tests too: `server/ingest/plan.test.ts` (timestamps with or without an offset, `utcOffset` parsing, impossible dates, the 5-minute limit, a run's end time; matching order: reference, TC-n in the test's own title, exact title with describe blocks, the test's own title alone unless other tests of the upload share it, creation; warnings; cleaning and truncation of titles, messages and durations), `server/ingest/playwright.test.ts` (the Playwright project noted in the comment when an upload covers several; `startTime`, missing or in the future) and `server/ingest/junit.test.ts` (the sample Maestro report, Maestro statuses, `<failure>`/`<error>`/`<skipped>` from other JUnit producers, properties, several devices or suites, execution times from `timestamp` (case, else suite, a start in the future), and rejected uploads: DOCTYPE, malformed XML, other XML, empty, too many cases).
 
@@ -42,11 +44,20 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 |------|-------------------|
 | should redirect an unauthenticated visitor to the login page | Opening `/` without a session lands on `/login` |
 | should reject a wrong password | Error message shown, user stays on `/login` |
+| should refuse a form-encoded login | `POST /api/auth/login` with a form body and valid credentials answers `400` and sets no cookie (only JSON is parsed, so other sites cannot post a login form) |
+| should refuse a login request larger than 1 MB | `413` with a short JSON error: bodies outside the reporter endpoints are limited to 1 MB |
 | should take a user with their own password straight to the projects page | Successful login shows the project selection page and the signed-in user's name |
 | should force the default admin to change the admin/admin password at first login | `admin`/`admin` is sent to `/change-password`; after a valid new password the projects page loads and `mustChangePassword` is cleared |
 | should keep a user with a temporary password on the change password page | Navigating to `/` with a pending temporary password redirects back to `/change-password` |
 | should reject a new password that does not meet the strength rules | Weak password shows the rule violation and is not saved |
 | should sign out and return to the login page | Sign out clears the session and shows `/login` |
+| should store a session at login that lasts at most 30 days | A UI login creates one `sessions` row expiring in 30 days, and the cookie expires with it |
+| should end the session on sign out, so a copy of its cookie stops working | After Sign out the old cookie value no longer authenticates (`auth.me` is null) and the row is gone |
+| should end every session of the user with Sign out everywhere | "Sign out everywhere" on the landing page goes to `/login` and ends the user's session on another device too |
+| should keep the current session and end the others when the password changes | After a password change the current cookie still works and another device's does not |
+| should end a session left unused for 12 hours | A session whose `lastSeenAt` is 12 h old is refused |
+| should end a session at its maximum age even while it is in use | A session past `expiresAt` is refused even if used a moment ago |
+| should refuse a session cookie from before sessions were stored | A validly signed `{ userId }` JWT (the old format) is refused |
 
 ---
 
@@ -65,6 +76,7 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 | should copy the temporary password to the clipboard | Copy button puts the exact password on the clipboard and confirms with a toast |
 | should promote a simple user to admin | Role select changes the stored role to `admin` |
 | should reset a user password to a temporary one | Status changes from "Active" to "Must change password" |
+| should sign a user out everywhere when resetting their password | The user's existing session cookie stops working after the reset |
 | should delete a user | Row disappears after confirmation and the user is removed from the database |
 | should not let admins delete or demote themselves | Delete button and role select are disabled on the admin's own row |
 
@@ -82,6 +94,8 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 |------|-------------------|
 | should reject a report without a token | `401`, no run created |
 | should reject a report with an unknown token | `401` |
+| should reject a report without a token before reading a large body | A 2 MB body without a token answers `401`, not `413`: the token is checked before the body is read |
+| should accept a report larger than 1 MB with a valid token | A 1.65 MB report is recorded: the reporter endpoint keeps its own 50 MB limit |
 | should accept a report with a valid token and create the run in its project | `200` with `executionCount`, run and executions stored in the token's project |
 | should reject a token used for a different project | `403` when the body's `projectId` is another project; nothing stored there |
 | should create a token that is shown once and works for reporting | Token shown once in the dialog, only its prefix in the table, and it authenticates a report |

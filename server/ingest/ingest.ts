@@ -22,6 +22,9 @@ export type ReporterSource = keyof typeof REPORTER_ACTORS;
 const TOKEN_HELP =
   "Send 'Authorization: Bearer <token>'; create a token in the project's Settings > Automation tab.";
 
+/** Answer when a reporter names a project other than its token's. */
+export const WRONG_PROJECT_ERROR = "This API token belongs to a different project";
+
 type AuthResult =
   | { ok: true; projectId: string }
   | { ok: false; status: 401 | 403; error: string };
@@ -49,7 +52,7 @@ export async function authenticateReporter(
     return {
       ok: false,
       status: 403,
-      error: "This API token belongs to a different project",
+      error: WRONG_PROJECT_ERROR,
     };
   }
   if (!(await db.getProjectById(token.projectId))) {

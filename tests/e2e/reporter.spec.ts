@@ -51,6 +51,24 @@ test.describe('Playwright reporter API tokens', () => {
     expect(res.status()).toBe(401);
   });
 
+  test('should reject a report without a token before reading a large body', async ({ page, utils }) => {
+    const res = await report(page.request, baseUrl, { runName: 'No token', results: RESULTS, padding: 'x'.repeat(2 * 1024 * 1024) });
+
+    expect(res.status()).toBe(401);
+    expect(await utils.getTestRunsByProject(projectId)).toHaveLength(0);
+  });
+
+  test('should accept a report larger than 1 MB with a valid token', async ({ page, utils }) => {
+    const token = await utils.createApiTokenForProject(projectId);
+    const longError = 'stack line\n'.repeat(150_000);
+    const results = [{ testCaseTitle: 'Large failure', status: 'failed', errorMessage: longError }];
+
+    const res = await report(page.request, baseUrl, { runName: 'Large report', results }, token);
+
+    expect(res.status()).toBe(200);
+    expect(await utils.getTestRunsByProject(projectId)).toMatchObject([{ name: 'Large report', executions: 1 }]);
+  });
+
   test('should accept a report with a valid token and create the run in its project', async ({ page, utils }) => {
     const token = await utils.createApiTokenForProject(projectId);
 

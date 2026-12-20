@@ -20,6 +20,12 @@ export class LoginPage {
     await this.page.goto(new URL('/login', await resolveBaseUrl()).toString());
   }
 
+  /** Posts straight to the login endpoint, bypassing the form: as JSON (like the app) or form-encoded. */
+  async postLogin(body: Record<string, string>, { formEncoded = false } = {}) {
+    const url = new URL('/api/auth/login', await resolveBaseUrl()).toString();
+    return this.page.request.post(url, formEncoded ? { form: body } : { data: body });
+  }
+
   async login(identifier: string, password: string) {
     await this.identifierInput.fill(identifier);
     await this.passwordInput.fill(password);

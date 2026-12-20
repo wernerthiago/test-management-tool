@@ -1,5 +1,5 @@
 import { Router, type Response } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import * as db from "./db";
 import {
   isShareExpired,

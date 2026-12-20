@@ -113,6 +113,18 @@ test.describe('Admin panel', () => {
     await expect(adminPanel.userRow(member.email)).toContainText('Must change password');
   });
 
+  test('should sign a user out everywhere when resetting their password', async ({ page, utils }) => {
+    const member = await createUser(utils);
+    const memberSession = await utils.createSessionCookieForUser(member.id);
+    const adminPanel = new AdminPanelPage(page);
+    await adminPanel.goto();
+
+    await adminPanel.resetPassword(member.email, 'Temp-Pass-456');
+
+    await expect(adminPanel.userRow(member.email)).toContainText('Must change password');
+    expect(await utils.whoAmI(page.request, memberSession)).toBeNull();
+  });
+
   test('should delete a user', async ({ page, utils }) => {
     const member = await createUser(utils);
     const adminPanel = new AdminPanelPage(page);

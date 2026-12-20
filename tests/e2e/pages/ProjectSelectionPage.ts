@@ -7,6 +7,7 @@ export class ProjectSelectionPage {
   readonly signedInUser: Locator;
   readonly adminPanelButton: Locator;
   readonly signOutButton: Locator;
+  readonly signOutEverywhereButton: Locator;
   readonly projectDeletedToast: Locator;
   readonly createTeamButton: Locator;
   readonly teamNameInput: Locator;
@@ -34,6 +35,7 @@ export class ProjectSelectionPage {
     this.signedInUser = page.getByTestId('signed-in-user');
     this.adminPanelButton = page.getByTestId('open-admin-panel');
     this.signOutButton = page.getByTestId('sign-out');
+    this.signOutEverywhereButton = page.getByTestId('sign-out-everywhere');
     this.projectDeletedToast = page.getByText('Project deleted successfully');
     this.createTeamButton = page.getByTestId('create-team');
     this.teamNameInput = page.getByTestId('team-name');

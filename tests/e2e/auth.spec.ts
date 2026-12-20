@@ -36,6 +36,22 @@ test.describe('Authentication', () => {
     await expect(page).toHaveURL(/\/login$/);
   });
 
+  test('should refuse a form-encoded login', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+
+    const res = await new LoginPage(page).postLogin({ login: user.email, password: 'Corr3ct-Pass!' }, { formEncoded: true });
+
+    expect(res.status()).toBe(400);
+    expect(res.headers()['set-cookie']).toBeUndefined();
+  });
+
+  test('should refuse a login request larger than 1 MB', async ({ page }) => {
+    const res = await new LoginPage(page).postLogin({ login: 'nobody', password: 'x'.repeat(1024 * 1024 + 1) });
+
+    expect(res.status()).toBe(413);
+    expect(await res.json()).toEqual({ success: false, error: 'Request body too large' });
+  });
+
   test('should take a user with their own password straight to the projects page', async ({ page, utils }) => {
     const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
     const login = new LoginPage(page);
@@ -101,5 +117,89 @@ test.describe('Authentication', () => {
     await projects.signOutButton.click();
 
     await expect(page).toHaveURL(/\/login$/);
+  });
+  test('should store a session at login that lasts at most 30 days', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+    const login = new LoginPage(page);
+
+    await login.goto();
+    await login.login(user.email, 'Corr3ct-Pass!');
+
+    await expect(new ProjectSelectionPage(page).heading).toBeVisible();
+    const [session] = await utils.getSessionsByUser(user.id);
+    const days = (session.expiresAt.getTime() - Date.now()) / (24 * 60 * 60 * 1000);
+    // MySQL rounds stored times to the second
+    expect(days).toBeGreaterThan(29.99);
+    expect(days).toBeLessThan(30.01);
+    const cookie = (await page.context().cookies()).find(c => c.name === 'app_session_id');
+    expect(cookie?.expires).toBeCloseTo(session.expiresAt.getTime() / 1000, -2);
+  });
+
+  test('should end the session on sign out, so a copy of its cookie stops working', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+    const cookie = await utils.signInAs(page, user.id);
+    const projects = new ProjectSelectionPage(page);
+    await projects.goto();
+
+    await projects.signOutButton.click();
+
+    await expect(page).toHaveURL(/\/login$/);
+    expect(await utils.whoAmI(page.request, cookie)).toBeNull();
+    expect(await utils.getSessionsByUser(user.id)).toHaveLength(0);
+  });
+
+  test('should end every session of the user with Sign out everywhere', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+    const otherDevice = await utils.createSessionCookieForUser(user.id);
+    await utils.signInAs(page, user.id);
+    const projects = new ProjectSelectionPage(page);
+    await projects.goto();
+
+    await projects.signOutEverywhereButton.click();
+
+    await expect(page).toHaveURL(/\/login$/);
+    expect(await utils.whoAmI(page.request, otherDevice)).toBeNull();
+    expect(await utils.getSessionsByUser(user.id)).toHaveLength(0);
+  });
+
+  test('should keep the current session and end the others when the password changes', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+    const otherDevice = await utils.createSessionCookieForUser(user.id);
+    const current = await utils.signInAs(page, user.id);
+    const changePassword = new ChangePasswordPage(page);
+    await changePassword.goto();
+
+    await changePassword.changePassword('Corr3ct-Pass!', STRONG_PASSWORD);
+
+    await expect(new ProjectSelectionPage(page).heading).toBeVisible();
+    expect(await utils.whoAmI(page.request, current)).toMatchObject({ id: user.id });
+    expect(await utils.whoAmI(page.request, otherDevice)).toBeNull();
+  });
+
+  test('should end a session left unused for 12 hours', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+    const cookie = await utils.createSessionCookieForUser(user.id);
+    expect(await utils.whoAmI(page.request, cookie)).toMatchObject({ id: user.id });
+
+    await utils.ageUserSessions(user.id, { lastSeenAt: new Date(Date.now() - 12 * 60 * 60 * 1000 - 60_000) });
+
+    expect(await utils.whoAmI(page.request, cookie)).toBeNull();
+  });
+
+  test('should end a session at its maximum age even while it is in use', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+    const cookie = await utils.createSessionCookieForUser(user.id);
+
+    await utils.ageUserSessions(user.id, { lastSeenAt: new Date(), expiresAt: new Date(Date.now() - 1000) });
+
+    expect(await utils.whoAmI(page.request, cookie)).toBeNull();
+  });
+
+  test('should refuse a session cookie from before sessions were stored', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+
+    const legacy = await utils.createLegacySessionCookieForUser(user.id);
+
+    expect(await utils.whoAmI(page.request, legacy)).toBeNull();
   });
 });
