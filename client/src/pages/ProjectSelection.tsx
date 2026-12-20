@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   PlusIcon,
   FolderIcon,
@@ -31,6 +32,9 @@ import {
   UsersIcon,
   PencilIcon,
   FolderInputIcon,
+  ChevronRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
 } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { APP_TITLE } from "@/const";
@@ -44,6 +48,99 @@ type Team = inferRouterOutputs<AppRouter>["teams"]["list"][number];
 const NO_TEAM = "none";
 const toTeamId = (choice: string) => (choice === NO_TEAM ? null : choice);
 const projectCountLabel = (count: number) => `${count} ${count === 1 ? "project" : "projects"}`;
+
+/** Key of the "No team" section in the collapsed set (team ids are nanoids, so it cannot clash). */
+const NO_TEAM_SECTION = "no-team";
+/** The sections collapsed on this browser, kept between visits like the selected project. */
+const COLLAPSED_TEAMS_KEY = "collapsedTeams";
+
+function readCollapsedTeams(): Set<string> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(COLLAPSED_TEAMS_KEY) ?? "[]");
+    return new Set(Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Which team sections are collapsed, remembered in localStorage. */
+function useCollapsedTeams() {
+  const [collapsed, setCollapsed] = useState(readCollapsedTeams);
+  const update = (next: Set<string>) => {
+    setCollapsed(next);
+    try {
+      localStorage.setItem(COLLAPSED_TEAMS_KEY, JSON.stringify(Array.from(next)));
+    } catch {
+      // Storage full or disabled: the choice still holds until the page is left
+    }
+  };
+  const setOpen = (id: string, open: boolean) => {
+    const next = new Set(collapsed);
+    if (open) next.delete(id);
+    else next.add(id);
+    update(next);
+  };
+  return { collapsed, setOpen, setAllOpen: (ids: string[], open: boolean) => update(open ? new Set() : new Set(ids)) };
+}
+
+/**
+ * A team's projects (or those in no team) under a header whose title expands and collapses them. The actions and
+ * the project count stay in the header while the projects are hidden.
+ */
+function TeamSection({
+  title,
+  count,
+  description,
+  actions,
+  open,
+  onOpenChange,
+  testId,
+  children,
+}: {
+  title: string;
+  count: number;
+  description?: string | null;
+  actions?: React.ReactNode;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  testId: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Collapsible open={open} onOpenChange={onOpenChange} asChild>
+      <section data-testid={testId} className="space-y-4">
+        <div className="flex items-start justify-between gap-4 border-b pb-3">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-3">
+              {/* The button inside the heading (not the other way round): the heading's name stays the title */}
+              <h2 className="text-2xl font-semibold min-w-0">
+                <CollapsibleTrigger asChild>
+                  <button
+                    type="button"
+                    className="group/toggle flex items-center gap-2 max-w-full text-left rounded-md hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    data-testid="team-toggle"
+                  >
+                    <ChevronRightIcon
+                      aria-hidden
+                      className="h-5 w-5 flex-shrink-0 text-muted-foreground transition-transform group-data-[state=open]/toggle:rotate-90"
+                    />
+                    <span className="truncate">{title}</span>
+                  </button>
+                </CollapsibleTrigger>
+              </h2>
+              <span className="text-sm text-muted-foreground flex-shrink-0" data-testid="team-project-count">
+                {projectCountLabel(count)}
+              </span>
+            </div>
+            {description && <p className="text-sm text-muted-foreground line-clamp-2 mt-1 ml-7">{description}</p>}
+          </div>
+          {actions && <div className="flex items-center gap-1 flex-shrink-0">{actions}</div>}
+        </div>
+        <CollapsibleContent data-testid="team-projects">{children}</CollapsibleContent>
+      </section>
+    </Collapsible>
+  );
+}
 
 /** "No team" plus every team, for the create and move dialogs. */
 function TeamSelect({ teams, value, onChange, testId }: { teams: Team[]; value: string; onChange: (value: string) => void; testId: string }) {
@@ -160,6 +257,8 @@ export default function ProjectSelection() {
   const [moveTarget, setMoveTarget] = useState<Project | null>(null);
   const [moveTeam, setMoveTeam] = useState(NO_TEAM);
   const [deleteTeamTarget, setDeleteTeamTarget] = useState<Team | null>(null);
+
+  const { collapsed, setOpen: setTeamOpen, setAllOpen: setAllTeamsOpen } = useCollapsedTeams();
 
   const utils = trpc.useUtils();
   const { data: projects, isLoading: projectsLoading } = trpc.projects.list.useQuery();
@@ -294,6 +393,8 @@ export default function ProjectSelection() {
     else projectsWithoutTeam.push(project);
   }
   const deleteTeamProjectCount = deleteTeamTarget ? projectsByTeam.get(deleteTeamTarget.id)?.length ?? 0 : 0;
+  const sectionIds = [...teamList.map((team) => team.id), ...(projectsWithoutTeam.length > 0 ? [NO_TEAM_SECTION] : [])];
+  const anySectionOpen = sectionIds.some((id) => !collapsed.has(id));
 
   const renderProjectGrid = (list: Project[]) => (
     <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
@@ -366,57 +467,78 @@ export default function ProjectSelection() {
             ))}
           </div>
         ) : teamList.length > 0 ? (
-          <div className="space-y-10">
-            {teamList.map((team) => {
-              const teamProjects = projectsByTeam.get(team.id) ?? [];
-              return (
-                <section key={team.id} data-testid="team-section" className="space-y-4">
-                  <div className="flex items-start justify-between gap-4 border-b pb-3">
-                    <div className="min-w-0">
-                      <div className="flex items-baseline gap-3">
-                        <h2 className="text-2xl font-semibold truncate">{team.name}</h2>
-                        <span className="text-sm text-muted-foreground flex-shrink-0" data-testid="team-project-count">
-                          {projectCountLabel(teamProjects.length)}
-                        </span>
-                      </div>
-                      {team.description && <p className="text-sm text-muted-foreground line-clamp-2 mt-1">{team.description}</p>}
-                    </div>
-                    <div className="flex items-center gap-1 flex-shrink-0">
-                      <Button variant="outline" size="sm" onClick={() => openCreateProject(team.id)} data-testid="team-add-project">
-                        <PlusIcon className="h-4 w-4 mr-2" />
-                        Add project
-                      </Button>
-                      <Button variant="ghost" size="icon" aria-label="Edit team" onClick={() => openTeamDialog(team)} data-testid="edit-team">
-                        <PencilIcon className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="Delete team"
-                        onClick={() => setDeleteTeamTarget(team)}
-                        disabled={deleteTeamMutation.isPending}
-                        data-testid="delete-team"
-                      >
-                        <TrashIcon className="h-4 w-4 text-destructive" />
-                      </Button>
-                    </div>
-                  </div>
-                  {teamProjects.length > 0 ? (
-                    renderProjectGrid(teamProjects)
+          <div>
+            {sectionIds.length > 1 && (
+              <div className="flex justify-end mb-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setAllTeamsOpen(sectionIds, !anySectionOpen)}
+                  data-testid="toggle-all-teams"
+                >
+                  {anySectionOpen ? (
+                    <ChevronsDownUpIcon className="h-4 w-4 mr-2" />
                   ) : (
-                    <p className="text-sm text-muted-foreground">No projects in this team yet.</p>
+                    <ChevronsUpDownIcon className="h-4 w-4 mr-2" />
                   )}
-                </section>
-              );
-            })}
-            {projectsWithoutTeam.length > 0 && (
-              <section data-testid="no-team-section" className="space-y-4">
-                <div className="border-b pb-3">
-                  <h2 className="text-2xl font-semibold">No team</h2>
-                </div>
-                {renderProjectGrid(projectsWithoutTeam)}
-              </section>
+                  {anySectionOpen ? "Collapse all" : "Expand all"}
+                </Button>
+              </div>
             )}
+            <div className="space-y-10">
+              {teamList.map((team) => {
+                const teamProjects = projectsByTeam.get(team.id) ?? [];
+                return (
+                  <TeamSection
+                    key={team.id}
+                    title={team.name}
+                    count={teamProjects.length}
+                    description={team.description}
+                    open={!collapsed.has(team.id)}
+                    onOpenChange={(open) => setTeamOpen(team.id, open)}
+                    testId="team-section"
+                    actions={
+                      <>
+                        <Button variant="outline" size="sm" onClick={() => openCreateProject(team.id)} data-testid="team-add-project">
+                          <PlusIcon className="h-4 w-4 mr-2" />
+                          Add project
+                        </Button>
+                        <Button variant="ghost" size="icon" aria-label="Edit team" onClick={() => openTeamDialog(team)} data-testid="edit-team">
+                          <PencilIcon className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Delete team"
+                          onClick={() => setDeleteTeamTarget(team)}
+                          disabled={deleteTeamMutation.isPending}
+                          data-testid="delete-team"
+                        >
+                          <TrashIcon className="h-4 w-4 text-destructive" />
+                        </Button>
+                      </>
+                    }
+                  >
+                    {teamProjects.length > 0 ? (
+                      renderProjectGrid(teamProjects)
+                    ) : (
+                      <p className="text-sm text-muted-foreground">No projects in this team yet.</p>
+                    )}
+                  </TeamSection>
+                );
+              })}
+              {projectsWithoutTeam.length > 0 && (
+                <TeamSection
+                  title="No team"
+                  count={projectsWithoutTeam.length}
+                  open={!collapsed.has(NO_TEAM_SECTION)}
+                  onOpenChange={(open) => setTeamOpen(NO_TEAM_SECTION, open)}
+                  testId="no-team-section"
+                >
+                  {renderProjectGrid(projectsWithoutTeam)}
+                </TeamSection>
+              )}
+            </div>
           </div>
         ) : projects && projects.length > 0 ? (
           renderProjectGrid(projects)

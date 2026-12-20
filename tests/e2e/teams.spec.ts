@@ -77,6 +77,69 @@ test.describe('Teams', () => {
     await expect(projects.teamSection(team.name).getByTestId('team-project-count')).toHaveText('1 project');
   });
 
+  test("should collapse and expand a team's projects, keeping its header", async ({ utils }) => {
+    const team = await seedTeam(utils);
+    const project = await seedProject(utils, team.id);
+    await projects.goto();
+    const section = projects.teamSection(team.name);
+    await expect(projects.projectCard(project.name)).toBeVisible();
+    await expect(projects.sectionToggle(section)).toHaveAttribute('aria-expanded', 'true');
+
+    await projects.sectionToggle(section).click();
+
+    await expect(projects.projectCard(project.name)).toHaveCount(0);
+    await expect(projects.sectionToggle(section)).toHaveAttribute('aria-expanded', 'false');
+    await expect(section.getByTestId('team-project-count')).toHaveText('1 project');
+    await expect(section.getByTestId('team-add-project')).toBeVisible();
+    await projects.sectionToggle(section).click();
+    await expect(projects.projectCard(project.name)).toBeVisible();
+  });
+
+  test('should keep a team collapsed after the page is reloaded', async ({ page, utils }) => {
+    const collapsedTeam = await seedTeam(utils);
+    const hidden = await seedProject(utils, collapsedTeam.id);
+    const openTeam = await seedTeam(utils);
+    const shown = await seedProject(utils, openTeam.id);
+    await projects.goto();
+    await projects.sectionToggle(projects.teamSection(collapsedTeam.name)).click();
+    await expect(projects.projectCard(hidden.name)).toHaveCount(0);
+
+    await page.reload();
+
+    await expect(projects.projectCard(shown.name)).toBeVisible();
+    await expect(projects.projectCard(hidden.name)).toHaveCount(0);
+    await expect(projects.sectionToggle(projects.teamSection(collapsedTeam.name))).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('should collapse and expand the projects in no team', async ({ utils }) => {
+    await seedTeam(utils); // the "No team" section is shown once there are teams
+    const project = await seedProject(utils);
+    await projects.goto();
+
+    await projects.sectionToggle(projects.noTeamSection).click();
+
+    await expect(projects.projectCard(project.name)).toHaveCount(0);
+    await projects.sectionToggle(projects.noTeamSection).click();
+    await expect(projects.projectCard(project.name)).toBeVisible();
+  });
+
+  test('should collapse and expand every team at once', async ({ utils }) => {
+    const first = await seedProject(utils, (await seedTeam(utils)).id);
+    const second = await seedProject(utils, (await seedTeam(utils)).id);
+    await projects.goto();
+    await expect(projects.toggleAllTeamsButton).toHaveText('Collapse all');
+
+    await projects.toggleAllTeamsButton.click();
+
+    await expect(projects.projectCard(first.name)).toHaveCount(0);
+    await expect(projects.projectCard(second.name)).toHaveCount(0);
+    await expect(projects.toggleAllTeamsButton).toHaveText('Expand all');
+    await projects.toggleAllTeamsButton.click();
+    await expect(projects.projectCard(first.name)).toBeVisible();
+    await expect(projects.projectCard(second.name)).toBeVisible();
+    await expect(projects.toggleAllTeamsButton).toHaveText('Collapse all');
+  });
+
   test('should move a project to another team', async ({ utils }) => {
     const from = await seedTeam(utils, 'e2e-team-from');
     const to = await seedTeam(utils, 'e2e-team-to');
