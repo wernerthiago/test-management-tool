@@ -29,6 +29,8 @@ jobs:
           MYSQL_DATABASE: test_management_tool
           MYSQL_USER: test_user
           MYSQL_PASSWORD: test_password
+          # Not UTC (and not a whole-hour offset), so the suite catches times the app and MySQL read differently
+          TZ: Asia/Kathmandu
         ports:
           - 3306:3306
     steps:

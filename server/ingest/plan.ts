@@ -43,6 +43,8 @@ export type IngestResult = {
   suitePath?: string[] | null;
   status: ExecutionStatus;
   durationMs?: number | null;
+  /** When the test ran; null records the upload time */
+  executedAt?: Date | null;
   errorMessage?: string | null;
   comment?: string | null;
   /** Explicit link (Maestro's testCaseId property, a Playwright annotation); wins over a TC-n in the title */
@@ -63,6 +65,87 @@ export type RunPlan = AutomationRunPlan & {
   matches: ResultMatch[];
   warnings: string[];
 };
+
+/**
+ * A UTC offset ("+01:00", "+0100", "-05", "Z", "UTC") → minutes east of UTC, or null if it is not one. A leading
+ * space reads as "+": an unencoded "+0100" in a query string arrives as " 0100".
+ */
+export function parseUtcOffset(value: string): number | null {
+  const text = value.replace(/^ /, "+").trim();
+  if (/^(z|utc|gmt)$/i.test(text)) return 0;
+  const match = /^([+-])(\d{2})(?::?(\d{2}))?$/.exec(text);
+  if (!match) return null;
+  const hours = Number(match[2]);
+  const minutes = Number(match[3] ?? 0);
+  if (hours > 14 || minutes > 59 || hours * 60 + minutes > 14 * 60) return null;
+  return (match[1] === "-" ? -1 : 1) * (hours * 60 + minutes);
+}
+
+const TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
+
+/**
+ * An ISO 8601 date and time → the moment it names, or null if it is not one. One with "Z" or an offset is exact.
+ * Without one (a JUnit "timestamp": Maestro and most JUnit writers use the runner's local time) it is read at
+ * `utcOffsetMinutes`, or, when that is not given, in the server's own time zone.
+ */
+export function parseTimestamp(
+  value: string | null,
+  utcOffsetMinutes?: number | null
+): Date | null {
+  const match = value ? TIMESTAMP.exec(value.trim()) : null;
+  if (!match) return null;
+  const [year, month, day, hour, minute, second] = match
+    .slice(1, 7)
+    .map(part => Number(part ?? 0));
+  const ms = Math.floor(Number(`0.${match[7] ?? 0}`) * 1000);
+  const zone = match[8] ? parseUtcOffset(match[8]) : (utcOffsetMinutes ?? null);
+  if (match[8] && zone === null) return null;
+
+  // The fields as if in UTC, to reject impossible dates (2026-02-30, 25:00) before applying a zone
+  const fields = new Date(
+    Date.UTC(year, month - 1, day, hour, minute, second, ms)
+  );
+  if (
+    fields.getUTCFullYear() !== year ||
+    fields.getUTCMonth() !== month - 1 ||
+    fields.getUTCDate() !== day ||
+    fields.getUTCHours() !== hour ||
+    fields.getUTCMinutes() !== minute ||
+    fields.getUTCSeconds() !== second
+  )
+    return null;
+  if (zone !== null) return new Date(fields.getTime() - zone * 60_000);
+  return new Date(year, month - 1, day, hour, minute, second, ms);
+}
+
+/** A start time later than this after the upload is a wrong clock or offset: the upload time is used instead */
+export const MAX_CLOCK_SKEW_MS = 5 * 60_000;
+
+/** A result's start time, or null (record the upload time) when it is missing or later than the upload allows */
+export function startTimeBefore(
+  startedAt: Date | null | undefined,
+  now: Date
+): Date | null {
+  return startedAt && startedAt.getTime() <= now.getTime() + MAX_CLOCK_SKEW_MS
+    ? startedAt
+    : null;
+}
+
+/**
+ * When a run ended: the latest end (start + duration) of its results, a result without a start ending at the upload,
+ * and never after the upload.
+ */
+export function runCompletedAt(
+  executions: Array<{ executedAt: Date | null; duration: number | null }>,
+  now: Date
+): Date {
+  if (!executions.length || executions.some(e => !e.executedAt)) return now;
+  const end = Math.max(
+    ...executions.map(e => e.executedAt!.getTime() + (e.duration ?? 0))
+  );
+  return new Date(Math.min(end, now.getTime()));
+}
 
 const ANSI_ESCAPE = /\u001b\[[0-9;]*[A-Za-z]/g;
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
@@ -228,6 +311,7 @@ export function planRun(
       testCaseId,
       status: result.status,
       duration: cleanDuration(result.durationMs),
+      executedAt: result.executedAt ?? null,
       comment: cleanText(result.comment),
       errorMessage: cleanText(result.errorMessage),
     });

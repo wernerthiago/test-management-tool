@@ -63,6 +63,7 @@ export default class QualityLoomReporter implements Reporter {
       playwrightProject: project || undefined,
       testCaseId: testCaseId(test),
       status: STATUS[result.status] ?? "not_run",
+      startTime: result.startTime.toISOString(),
       duration: result.duration,
       errorMessage: result.error?.message?.replace(ANSI, ""),
     });

@@ -223,6 +223,8 @@ export async function runMaestroUploadStep(opts: {
   report?: string;
   refName?: string;
   runNumber?: string;
+  /** TZ of the runner (what `date +%z` in the step prints); default: this machine's */
+  timeZone?: string;
 }) {
   const workspace = mkdtempSync(path.join(os.tmpdir(), "ql-maestro-"));
   try {
@@ -246,6 +248,7 @@ export async function runMaestroUploadStep(opts: {
           QUALITYLOOM_TOKEN: opts.token,
           GITHUB_REF_NAME: opts.refName ?? "main",
           GITHUB_RUN_NUMBER: opts.runNumber ?? "1",
+          ...(opts.timeZone ? { TZ: opts.timeZone } : {}),
         }),
       }
     );

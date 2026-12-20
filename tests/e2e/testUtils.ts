@@ -56,19 +56,22 @@ async function resolveConnectionConfig(databaseUrl?: string) {
   return parsed;
 }
 
+// timezone 'Z': the app (drizzle) writes and reads TIMESTAMP columns as UTC wall-clock time, so Dates passed to or read
+// from these connections must be too; mysql2's default ('local') would shift them by this machine's UTC offset.
+// Every helper connects through here
 async function connect() {
   const cfg = await resolveConnectionConfig();
-  return mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user ?? 'root', password: cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password', database: cfg.database });
+  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user ?? 'root', password: cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password', database: cfg.database, timezone: 'Z' });
+  // In UTC like the app's sessions, so NOW(), CURRENT_TIMESTAMP and the Dates passed here mean the same as there
+  await conn.query("SET time_zone = '+00:00'");
+  return conn;
 }
 
 /** Low bcrypt cost keeps tests fast; the app verifies any cost. */
 export const hashTestPassword = (password: string) => bcrypt.hash(password, 4);
 
 export async function createTestUser({ id, name, email, password, role, mustChangePassword }: { id?: string; name?: string; email?: string; password?: string; role?: 'admin' | 'user'; mustChangePassword?: boolean }) {
-  const cfg = await resolveConnectionConfig();
-  const user = cfg.user ?? 'root';
-  const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await connect();
   const userId = id ?? nanoid();
   const userEmail = (email ?? `${userId}@example.com`).toLowerCase();
   const passwordHash = password ? await hashTestPassword(password) : '';
@@ -78,10 +81,7 @@ export async function createTestUser({ id, name, email, password, role, mustChan
 }
 
 export async function createTestProject({ id, name, createdBy, teamId }: { id?: string; name?: string; createdBy?: string; teamId?: string }) {
-  const cfg = await resolveConnectionConfig();
-  const user = cfg.user ?? 'root';
-  const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await connect();
   const projectId = id ?? nanoid();
   await conn.query('INSERT INTO projects (id, name, description, createdBy, teamId) VALUES (?, ?, ?, ?, ?)', [projectId, name ?? 'Test Project', '', createdBy ?? '', teamId ?? null]);
   await conn.end();
@@ -155,10 +155,7 @@ export async function createCustomField({
   options?: string;
   isRequired?: boolean;
 }) {
-  const cfg = await resolveConnectionConfig();
-  const user = cfg.user ?? 'root';
-  const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await connect();
   const fieldId = id ?? nanoid();
   await conn.query('INSERT INTO customFields (id, projectId, name, fieldType, options, isRequired) VALUES (?, ?, ?, ?, ?, ?)', [fieldId, projectId, name, fieldType, options ?? null, isRequired ?? false]);
   await conn.end();
@@ -166,10 +163,7 @@ export async function createCustomField({
 }
 
 export async function clearAllTables() {
-  const cfg = await resolveConnectionConfig();
-  const user = cfg.user ?? 'root';
-  const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await connect();
   const tables = ['reportShares','testExecutions','testRuns','testCaseCustomFieldValues','gherkinScenarios','testSteps','testCases','folders','projects','teams','users','customFields'];
   for (const t of tables) {
     try { await conn.query(`DELETE FROM ${t}`); } catch (e) { /* ignore */ }
@@ -192,10 +186,7 @@ export async function createTestRun({
   description?: string;
   createdBy: string;
 }) {
-  const cfg = await resolveConnectionConfig();
-  const user = cfg.user ?? 'root';
-  const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await connect();
   
   const testRunId = id ?? nanoid();
   const runNum = runNumber ?? 1;
@@ -228,10 +219,7 @@ export async function createTestCase({
   createdBy: string;
   folderId?: string | null;
 }) {
-  const cfg = await resolveConnectionConfig();
-  const user = cfg.user ?? 'root';
-  const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await connect();
   
   const testCaseId = id ?? nanoid();
   const caseNum = caseNumber ?? 1;
@@ -266,10 +254,7 @@ export async function createTestExecution({
   comment?: string;
   errorMessage?: string;
 }) {
-  const cfg = await resolveConnectionConfig();
-  const user = cfg.user ?? 'root';
-  const pwd = cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password';
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user, password: pwd, database: cfg.database });
+  const conn = await connect();
   
   const executionId = id ?? nanoid();
   const execStatus = status ?? 'not_run';
@@ -339,18 +324,21 @@ export async function createApiTokenForProject(projectId: string, name = 'e2e to
 export async function getTestRunsByProject(projectId: string) {
   const conn = await connect();
   const [rows] = await conn.query(
-    'SELECT id, runNumber, name, description, createdBy, (SELECT COUNT(*) FROM testExecutions e WHERE e.testRunId = r.id) AS executions FROM testRuns r WHERE projectId = ? ORDER BY runNumber',
+    // completedAt as an ISO UTC string, as in getExecutionsByRun
+    "SELECT id, runNumber, name, description, createdBy, DATE_FORMAT(completedAt, '%Y-%m-%dT%H:%i:%sZ') AS completedAt, (SELECT COUNT(*) FROM testExecutions e WHERE e.testRunId = r.id) AS executions FROM testRuns r WHERE projectId = ? ORDER BY runNumber",
     [projectId]
   );
   await conn.end();
-  return rows as Array<{ id: string; runNumber: number; name: string; description: string | null; createdBy: string; executions: number }>;
+  return rows as Array<{ id: string; runNumber: number; name: string; description: string | null; createdBy: string; completedAt: string | null; executions: number }>;
 }
 
-/** A run's results with their cases, as an upload recorded them, in the run page's order (TC number, then comment). */
+/** A run's results with their cases, as an upload recorded them, in the run page's order (TC number, start time, comment). */
 export async function getExecutionsByRun(testRunId: string) {
   const conn = await connect();
   const [rows] = await conn.query(
-    `SELECT c.testCaseNumber, c.title, e.status, e.duration, e.errorMessage, e.comment, e.executedBy
+    // executedAt as an ISO UTC string (the session is in UTC), so tests can compare it as text
+    `SELECT c.testCaseNumber, c.title, e.status, e.duration, e.errorMessage, e.comment, e.executedBy,
+            DATE_FORMAT(e.executedAt, '%Y-%m-%dT%H:%i:%sZ') AS executedAt
        FROM testExecutions e JOIN testCases c ON c.id = e.testCaseId
       WHERE e.testRunId = ? ORDER BY c.testCaseNumber, e.executedAt, e.comment, e.id`,
     [testRunId]
@@ -364,6 +352,7 @@ export async function getExecutionsByRun(testRunId: string) {
     errorMessage: string | null;
     comment: string | null;
     executedBy: string | null;
+    executedAt: string | null;
   }>;
 }
 
@@ -463,6 +452,13 @@ export async function createReportShare({ testRunId, projectId, expiresAt }: { t
   await conn.query('INSERT INTO reportShares (id, testRunId, projectId, token, createdBy, expiresAt) VALUES (?, ?, ?, ?, ?, ?)', [nanoid(), testRunId, projectId, token, 'e2e', expiresAt ?? null]);
   await conn.end();
   return `/share/runs/${token}`;
+}
+
+/** Sets when a run's public link was last viewed. */
+export async function setReportShareLastViewedAt(testRunId: string, lastViewedAt: Date) {
+  const conn = await connect();
+  await conn.query('UPDATE reportShares SET lastViewedAt = ? WHERE testRunId = ?', [lastViewedAt, testRunId]);
+  await conn.end();
 }
 
 export async function getReportShareByRun(testRunId: string) {
