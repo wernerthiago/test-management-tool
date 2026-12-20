@@ -23,7 +23,7 @@ This document provides a complete overview of the e2e test coverage for QualityL
 | Admin Panel | 9 | ✅ Passing | Users, roles, temporary passwords | `admin.spec.ts` |
 | Playwright reporter | 12 | ✅ Passing | Token auth on `/api/playwright/report`, create/revoke in Settings, validation (status, start time without a zone), dry run, real browser tests (describe blocks, two projects) run by `playwright test` through the reporter and checked on the run page, with their start times and the run's end, reporter download | `reporter.spec.ts` |
 | Maestro results | 11 | ✅ Passing | `/api/maestro/report`: real flows run by `maestro test` and uploaded by the documented CI step, checked on the run page; a device report; status mapping and linking, execution times from the report's timestamps, token, content type, malformed XML, invalid `utcOffset` and DOCTYPE rejection, dry run, simultaneous uploads, Settings | `maestro.spec.ts` |
-| Run reports (HTML export, public links) | 14 | ✅ Passing | HTML export, public `/share/runs/:token` links: create, replace, disable, expiry, cleanup, escaping, headers | `sharing.spec.ts` |
+| Run reports (HTML export, public links) | 15 | ✅ Passing | HTML export, public `/share/runs/:token` links: create, replace, disable, expiry, cleanup, escaping, headers, views recorded at most once a minute | `sharing.spec.ts` |
 | **Total** | **143** (137 run, 6 skipped) | ✅ | - | - |
 
 The HTML report renderer and the share-link helpers also have unit tests (`pnpm test`): `server/reports/runReport.test.ts` (escaping of every field, self-contained output, row order, totals, folder paths, file names, durations) and `server/reports/shareLinks.test.ts` (token shape, expiry, the `PUBLIC_SHARE_LINKS` switch).
@@ -176,6 +176,7 @@ Teams group projects on the landing page; they grant no permissions. Each test c
 | should answer unknown and malformed links with the same not-found page | Unknown and malformed tokens get identical `404` pages |
 | should serve the report with no-index, no-cache and a strict content security policy | `X-Robots-Tag`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, CSP `default-src 'none'`, no `<script>` |
 | should show in the Share dialog when the link was last viewed | "Not viewed yet" changes to "Last viewed …" after the link is opened |
+| should record a view of the link at most once a minute | A view 30 s after the last one leaves `lastViewedAt` as it was; one 2 min after records the view's time. The limit compares with MySQL's `NOW()`, so this fails when the app and MySQL read times in different zones (CI runs MySQL in `Asia/Kathmandu`) |
 | should export the run as a self-contained HTML file | Export > HTML report downloads `TR-7_Nightly.html` containing the results and no scripts, stylesheets or remote resources |
 
 **Not covered by E2E**: `PUBLIC_SHARE_LINKS=false` (the suite starts one app with fixed settings; the switch is unit tested), the rate limit on `/share`, and the clipboard copy button.
