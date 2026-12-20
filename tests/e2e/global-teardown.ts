@@ -67,7 +67,7 @@ async function dropDatabase() {
     const root = process.env.DB_ROOT_PASSWORD || 'root_password';
     const host = process.env.DB_HOST || '127.0.0.1';
     const port = Number(process.env.DB_PORT || 3306);
-    const conn = await mysql.createConnection({ host, port, user: 'root', password: root });
+    const conn = await mysql.createConnection({ host, port, user: 'root', password: root, allowPublicKeyRetrieval: true });
     await conn.query(`DROP DATABASE IF EXISTS \`${dbName}\`;`);
     await conn.end();
   } catch (e) {

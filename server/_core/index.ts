@@ -11,6 +11,7 @@ import maestroReporter from "../maestroReporter";
 import shareRouter from "../shareRouter";
 import authRouter, { ensureDefaultAdmin } from "../authRouter";
 import { closeDb, getDb, openConnection, pingDb } from "../db";
+import { securityHeaders } from "./securityHeaders";
 import { serveStatic, setupVite } from "./vite";
 import { validateEnvironment, getEnvSummary } from "../utils/env-validation";
 
@@ -52,9 +53,28 @@ async function startServer() {
   // Number of reverse proxies in front of the app (e.g. 1 behind an ingress), so client IPs are real
   const trustProxy = Number(process.env.TRUST_PROXY || 0);
   if (trustProxy > 0) app.set("trust proxy", trustProxy);
-  // Configure body parser with larger size limit for file uploads
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  app.disable("x-powered-by");
+  app.use(
+    securityHeaders({ development: process.env.NODE_ENV === "development", logoUrl: process.env.VITE_APP_LOGO })
+  );
+  // Automation result uploads, authenticated with project API tokens. Mounted before the app-wide body parser:
+  // they read bodies of up to 50 MB themselves, and only once the token is checked
+  app.use("/api/playwright", playwrightReporter);
+  app.use("/api/maestro", maestroReporter);
+  // Everything else (login, tRPC) is small JSON sent before or without authentication, so keep the limit low.
+  // No urlencoded parser: no route takes form posts, and accepting them would let other sites post a login form
+  app.use(express.json({ limit: "1mb" }));
+  // A body the parsers refuse (too large, malformed JSON) is the client's mistake: answer briefly, without the stack
+  // trace Express would log and, outside production, send back
+  app.use((error: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (error?.type === "entity.too.large") {
+      return res.status(413).json({ success: false, error: "Request body too large" });
+    }
+    if (error?.type === "entity.parse.failed" || error?.type === "encoding.unsupported") {
+      return res.status(400).json({ success: false, error: "Malformed request body" });
+    }
+    next(error);
+  });
 
   // Liveness: the process is up and serving requests (does not touch the database)
   app.get("/health", (req, res) => {
@@ -69,9 +89,6 @@ async function startServer() {
     const database = await pingDb();
     res.status(database ? 200 : 503).json({ status: database ? "ready" : "unavailable", database });
   });
-  // Automation result uploads, authenticated with project API tokens
-  app.use("/api/playwright", playwrightReporter);
-  app.use("/api/maestro", maestroReporter);
   // Email/username + password login
   app.use("/api/auth", authRouter);
   // Public, read-only run reports (no login); must come before the SPA fallback
@@ -133,5 +150,12 @@ async function startServer() {
 
 startServer().catch(error => {
   console.error(error);
+  if (error?.code === "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED") {
+    console.error(
+      "[Database] MySQL asked for password exchange with its RSA key, which is refused without TLS. Connect over TLS " +
+        '(?ssl={"rejectUnauthorized":true} in DATABASE_URL), or add ?allowPublicKeyRetrieval=true on a trusted network. ' +
+        "See docs/DEPLOYMENT_GUIDE.md (DATABASE_URL options)."
+    );
+  }
   process.exit(1);
 });

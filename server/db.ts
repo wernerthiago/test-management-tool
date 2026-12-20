@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { eq, desc, and, asc, sql, inArray, isNotNull, type SQL } from "drizzle-orm";
+import { eq, desc, and, asc, sql, inArray, isNotNull, lt, lte, ne, or, type SQL } from "drizzle-orm";
 import { drizzle, type MySql2Database } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import type { PoolConnection as CallbackPoolConnection } from "mysql2";
@@ -8,6 +8,8 @@ import { runCompletedAt } from "./ingest/plan";
 import {
   InsertUser,
   users,
+  sessions,
+  InsertSession,
   teams,
   InsertTeam,
   projects,
@@ -694,7 +696,68 @@ export async function countAdmins() {
 export async function deleteUser(userId: string): Promise<void> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.delete(users).where(eq(users.id, userId));
+  await db.transaction(async tx => {
+    await tx.delete(sessions).where(eq(sessions.userId, userId));
+    await tx.delete(users).where(eq(users.id, userId));
+  });
+}
+
+// ==================== Sessions ====================
+
+export async function createSession(session: InsertSession) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.insert(sessions).values(session);
+}
+
+/** The session with this id (the hash of its secret) and its user, or null when either no longer exists. */
+export async function getSessionWithUser(id: string) {
+  const db = await getDb();
+  if (!db) return null;
+  const [row] = await db
+    .select({ session: sessions, user: users })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(eq(sessions.id, id))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function touchSession(id: string, at: Date) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(sessions).set({ lastSeenAt: at }).where(eq(sessions.id, id));
+}
+
+export async function deleteSession(id: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.delete(sessions).where(eq(sessions.id, id));
+}
+
+/** Ends every session of the user, or every one but exceptId (the session making the change). */
+export async function deleteUserSessions(userId: string, exceptId?: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db
+    .delete(sessions)
+    .where(exceptId ? and(eq(sessions.userId, userId), ne(sessions.id, exceptId)) : eq(sessions.userId, userId));
+}
+
+/**
+ * Removes sessions past their maximum age or idle since before idleSince; they can no longer be used anyway.
+ * Reads the ids first (a plain read takes no locks) and deletes by id: a DELETE filtered on unindexed columns would
+ * lock every row it scans and deadlock with sign-ins running at the same time.
+ */
+export async function deleteExpiredSessions(now: Date, idleSince: Date) {
+  const db = await getDb();
+  if (!db) return;
+  const expired = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(or(lte(sessions.expiresAt, now), lt(sessions.lastSeenAt, idleSince)))
+    .limit(1000);
+  if (expired.length) await db.delete(sessions).where(inArray(sessions.id, expired.map(row => row.id)));
 }
 
 // ==================== API tokens (Playwright reporter) ====================

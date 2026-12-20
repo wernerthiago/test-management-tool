@@ -19,6 +19,25 @@ export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 
 /**
+ * Signed-in sessions. The session cookie carries a random session secret; only its SHA-256 hash is stored, as id.
+ * A session ends when its row is deleted (sign out, password change or reset, user deleted), when it has not been
+ * used for the idle timeout (lastSeenAt), or at expiresAt.
+ */
+export const sessions = mysqlTable("sessions", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  userId: varchar("userId", { length: 64 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  lastSeenAt: timestamp("lastSeenAt").defaultNow().notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+}, (table) => ({
+  userIdx: index("user_idx").on(table.userId),
+  expiresIdx: index("expires_idx").on(table.expiresAt),
+}));
+
+export type Session = typeof sessions.$inferSelect;
+export type InsertSession = typeof sessions.$inferInsert;
+
+/**
  * Teams group projects on the landing page. They grant no permissions: every user sees every team and project.
  * A team can only be deleted once it has no projects (db.deleteTeam).
  */

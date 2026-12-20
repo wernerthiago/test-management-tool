@@ -24,6 +24,18 @@ export function useAuth(options?: UseAuthOptions) {
     },
   });
 
+  const logoutEverywhereMutation = trpc.auth.logoutEverywhere.useMutation();
+
+  /** Ends the user's sessions on every device, then goes to the login page. */
+  const logoutEverywhere = useCallback(async () => {
+    try {
+      await logoutEverywhereMutation.mutateAsync();
+    } finally {
+      utils.auth.me.setData(undefined, null);
+      window.location.href = getLoginUrl();
+    }
+  }, [logoutEverywhereMutation, utils]);
+
   const logout = useCallback(async () => {
     try {
       await logoutMutation.mutateAsync();
@@ -83,5 +95,6 @@ export function useAuth(options?: UseAuthOptions) {
     ...state,
     refresh: () => meQuery.refetch(),
     logout,
+    logoutEverywhere,
   };
 }

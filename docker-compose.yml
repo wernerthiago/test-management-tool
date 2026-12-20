@@ -34,7 +34,9 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: mysql://${DB_USER:-test_user}:${DB_PASSWORD:-test_password}@db:3306/${DB_NAME:-test_management_tool}
+      # allowPublicKeyRetrieval: MySQL 8 sends its RSA key for the first login after it starts; acceptable on the private
+      # compose network. Use TLS instead when the database is on another host (docs/DEPLOYMENT_GUIDE.md)
+      DATABASE_URL: mysql://${DB_USER:-test_user}:${DB_PASSWORD:-test_password}@db:3306/${DB_NAME:-test_management_tool}?allowPublicKeyRetrieval=true
       # Required: compose refuses to start without it, so no publicly known default ever signs sessions
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (at least 32 random characters) in .env or the environment}
       TRUST_PROXY: ${TRUST_PROXY:-0}

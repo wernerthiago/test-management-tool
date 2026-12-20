@@ -17,9 +17,11 @@ RUN pnpm build
 FROM node:22-alpine
 RUN corepack enable
 WORKDIR /app
-# The server renders the HTML run reports, which carry the same product name as the client
+# The server renders the HTML run reports, which carry the same product name as the client, and allows the logo's
+# host in its Content-Security-Policy
 ARG VITE_APP_TITLE=QualityLoom
-ENV NODE_ENV=production VITE_APP_TITLE=$VITE_APP_TITLE
+ARG VITE_APP_LOGO=
+ENV NODE_ENV=production VITE_APP_TITLE=$VITE_APP_TITLE VITE_APP_LOGO=$VITE_APP_LOGO
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --prod
 COPY --from=builder /app/dist ./dist

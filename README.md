@@ -90,7 +90,7 @@ A modern, full-stack test management platform built with React, TypeScript, Node
 - **TypeScript** for type safety
 - **tRPC** for end-to-end type safety
 - **Drizzle ORM** for database operations
-- **Password login** (bcrypt) with JWT session cookies
+- **Password login** (bcrypt) with server-side sessions (idle timeout, sign out everywhere)
 
 ### Database
 - **MySQL 8.0 or 8.4** (both tested in CI)

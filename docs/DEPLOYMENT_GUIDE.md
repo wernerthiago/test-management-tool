@@ -30,7 +30,7 @@ Operator guide for hosting QualityLoom: what runs, how to configure it, and how 
 
 QualityLoom is two pieces:
 
-1. **The app container**, built from the `Dockerfile` in the repository root (see [Image](#image); there is no published image). It is stateless: it stores nothing on disk and sessions are signed cookies, so any instance can be restarted or replaced, and several replicas can run side by side without sticky sessions (see [Scaling](#scaling)).
+1. **The app container**, built from the `Dockerfile` in the repository root (see [Image](#image); there is no published image). It is stateless: it stores nothing on disk and sessions live in MySQL, so any instance can be restarted or replaced, and several replicas can run side by side without sticky sessions (see [Scaling](#scaling)).
 2. **A MySQL database.** MySQL 8.0 and 8.4 are supported and tested (CI runs the full E2E suite on both). Use a managed service (RDS, Cloud SQL, Azure Database for MySQL, etc.) or a MySQL server you back up. All data lives here.
 
 Nothing else is required: no file storage (S3), no email service, no identity provider, no cache.
@@ -47,13 +47,13 @@ Nothing else is required: no file storage (S3), no email service, no identity pr
 | Shutdown | Graceful on SIGTERM, up to 10 s ([Shutdown](#shutdown)) |
 | Upgrades | Forward-only migrations, some destructive; rollback = restore the database backup ([Upgrades and Rollback](#upgrades-and-rollback)) |
 | State / backups | MySQL only ([Database](#database)) |
-| Proxy | Terminate TLS, forward `X-Forwarded-For`/`X-Forwarded-Proto`, allow 50 MB bodies, add security headers ([Reverse Proxy and TLS](#reverse-proxy-and-tls)) |
+| Proxy | Terminate TLS, forward `X-Forwarded-For`/`X-Forwarded-Proto`, allow 50 MB bodies ([Reverse Proxy and TLS](#reverse-proxy-and-tls)) |
 | Logs / metrics | Plain text on stdout/stderr; no access log, no metrics endpoint ([Logging and Monitoring](#logging-and-monitoring)) |
 
 **Known limitations to plan around** (details in [Security Notes](#security-notes)):
 - `POST /api/playwright/report` and `POST /api/maestro/report` (automation results) require a per-project API token (`Authorization: Bearer qlt_...`), created by users in the project's Settings > Automation; tokens are stored hashed and can be revoked there.
 - Any signed-in user can publish a test run's report as a public link (`GET /share/runs/<token>`), readable without signing in by anyone who can reach the URL. Set `PUBLIC_SHARE_LINKS=false` if your data must never leave the login ([Configuration](#configuration)).
-- Sessions are not revoked on logout or password change; only rotating `JWT_SECRET` revokes them (for everyone).
+- Sessions end after 12 hours without use and at most 30 days after sign-in (configurable). Sign out, "Sign out everywhere", a password change and an admin password reset end them on the server.
 - No per-project permissions; every signed-in user can access every project.
 - The login rate limiter is in memory per instance.
 
@@ -96,16 +96,19 @@ Runtime environment variables:
 | `TRUST_PROXY` | behind a proxy | Number of reverse-proxy hops in front of the app. `1` behind a single ingress, load balancer or nginx; `2` for e.g. CDN + ingress. Default `0`. |
 | `INITIAL_ADMIN_PASSWORD` | recommended | Password for the `admin` account created on first start; at least 8 characters (the app refuses to start if shorter). Default `admin`. |
 | `PUBLIC_SHARE_LINKS` | no | `false` (or `0`/`off`/`no`) turns public report links off: users cannot create them and existing links answer `404` until it is turned back on. Default: on. |
+| `SESSION_IDLE_TIMEOUT_HOURS` | no | Hours without use after which a session ends. Default `12`. Positive number (fractions allowed); the app refuses to start otherwise. |
+| `SESSION_MAX_AGE_DAYS` | no | Days after sign-in after which a session ends, even in use. Default `30`. Positive number. |
 | `PORT` | no | Default `3000`. The app exits if the port is busy. Keep 3000 in the container (the image `HEALTHCHECK` uses it). |
 | `NODE_ENV` | no | The image sets `production`. |
 
-No other runtime variables are used. `VITE_APP_TITLE`/`VITE_APP_LOGO` are build args (see [Image](#image)).
+No other runtime variables are used. `VITE_APP_TITLE`/`VITE_APP_LOGO` are build args (see [Image](#image)); the image also keeps `VITE_APP_LOGO` at runtime, so the Content-Security-Policy allows the logo's host when it is an absolute URL.
 
 **`DATABASE_URL` options.** mysql2 options go in the query string; each value is parsed as JSON:
 
 - TLS: `?ssl={"rejectUnauthorized":true}`. URL-encode the JSON in shells and YAML:
   `mysql://user:pass@host:3306/qualityloom?ssl=%7B%22rejectUnauthorized%22%3Atrue%7D`
 - Pool size: `connectionLimit=20`. Default is 10 connections per instance.
+- Without TLS: MySQL 8's default password plugin (`caching_sha2_password`) needs the server's RSA key for the first login after MySQL starts, and the app refuses to fetch it over a connection without TLS (someone on the network path could substitute their own key and recover the password). The app then exits with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. Use TLS (above), or, only on a network you trust (the same host, a private compose network), add `allowPublicKeyRetrieval=true`.
 
 Combine with `&`, e.g. `...?ssl=%7B%22rejectUnauthorized%22%3Atrue%7D&connectionLimit=20`.
 
@@ -139,7 +142,7 @@ If another instance holds the lock for more than 300 s, startup fails with `Time
 
 Multiple replicas are supported:
 
-- Sessions are stateless signed cookies; no sticky sessions needed.
+- Sessions are stored in MySQL; any instance accepts any session, no sticky sessions needed.
 - Startup migrations and admin seeding are serialized by the MySQL lock.
 - **Rate limiter caveat:** the login rate limiter (10 failed attempts per client IP per 15 minutes) is in memory per instance. With N replicas the effective limit is up to N × 10, and it resets on restart.
 - **Connections:** each instance opens up to `connectionLimit` connections (default 10). Plan MySQL `max_connections` ≥ replicas × `connectionLimit` + a few (for the startup lock connection and admin access). During a rolling update old and new pods overlap; count them too.
@@ -259,8 +262,8 @@ Test restores regularly, and always take a backup before an upgrade.
 
 - Terminate HTTPS at the proxy or ingress.
 - Forward `X-Forwarded-For` and `X-Forwarded-Proto`, and set `TRUST_PROXY` to the number of hops (see [Configuration](#configuration)).
-- Allow request bodies up to 50 MB: Playwright and Maestro report uploads can be large, and nginx's default of 1 MB causes `413` errors.
-- Add security headers at the proxy. The app sets none (no HSTS, CSP or `X-Frame-Options`).
+- Allow request bodies up to 50 MB on `/api/playwright/report` and `/api/maestro/report`: report uploads can be large, and nginx's default of 1 MB causes `413` errors. The app itself accepts at most 1 MB on every other route.
+- The app sets its own security headers: `Content-Security-Policy` (scripts from the app only), `Strict-Transport-Security` (one year, no `includeSubDomains`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`, and no `X-Powered-By`. Do not add a second CSP at the proxy: browsers enforce both, so the stricter one wins.
 
 nginx example (TLS certificate configuration omitted):
 
@@ -270,10 +273,6 @@ server {
     server_name qualityloom.internal.example.com;
 
     client_max_body_size 50m;
-
-    add_header Strict-Transport-Security "max-age=31536000" always;
-    add_header X-Frame-Options "DENY" always;
-    add_header X-Content-Type-Options "nosniff" always;
 
     location / {
         proxy_pass http://127.0.0.1:3000;
@@ -311,7 +310,7 @@ QualityLoom has local accounts only (email or username + password at `/login`). 
 - **First login:** on an empty database the app creates `admin` with `INITIAL_ADMIN_PASSWORD` (or `admin` if unset). The account must change its password at first login.
 - **Admin panel `/admin`:** admins add users with temporary passwords (changed at first login), change roles, reset passwords and delete users. Admins cannot delete or demote themselves, and the last admin cannot be removed.
 - **Roles:** `admin` (everything, including `/admin`) and `user` (everything except `/admin`). Every signed-in user can see and open every project.
-- **Sessions:** cookie `app_session_id`, an HS256 JWT signed with `JWT_SECRET`, valid one year; httpOnly, `SameSite=Lax`, `Secure` over HTTPS. Not revoked on logout or password change; only rotating `JWT_SECRET` revokes sessions (for everyone). Deleting a user or changing a role takes effect immediately, because the user is re-read on every request.
+- **Sessions:** cookie `app_session_id`, an HS256 JWT signed with `JWT_SECRET` that carries a random session secret; the `sessions` table stores only its SHA-256 hash. httpOnly, `SameSite=Lax`, `Secure` over HTTPS. Sessions are stored in the database (`sessions` table): they end after 12 hours without use (`SESSION_IDLE_TIMEOUT_HOURS`) or 30 days after sign-in (`SESSION_MAX_AGE_DAYS`), on sign out, and for the user concerned on a password change (other sessions), an admin password reset or deletion (all sessions). "Sign out everywhere" (landing page and user menu) ends all of a user's sessions. Changing a role takes effect immediately, because the user is re-read on every request. Rotating `JWT_SECRET` still signs everyone out. Session cookies from releases before sessions were stored are refused, so every user signs in once after upgrading.
 - **Offboarding:** there is no SSO, so delete the user in `/admin`.
 - New passwords need at least 8 characters, with an uppercase letter, a lowercase letter, a number and a special character.
 
@@ -321,13 +320,13 @@ QualityLoom has local accounts only (email or username + password at `/login`). 
 
 - Set `INITIAL_ADMIN_PASSWORD` before the first start of any non-local deployment; otherwise whoever reaches the URL first can sign in as `admin` / `admin`.
 - Keep `JWT_SECRET` in a secret manager; it signs all sessions.
-- `POST /api/playwright/report` and `POST /api/maestro/report` accept only valid project API tokens (401 otherwise; 403 for another project's data); the Maestro endpoint checks the token before reading the body. Tokens do not expire: store them in the CI secret store and revoke unused ones in Settings. The endpoints have no rate limit of their own; apply one at the proxy if needed. Uploads to one project take turns through a MySQL named lock (`GET_LOCK`, on a connection of their own outside the app's pool) so test case and run numbers stay unique; an upload that waits over a minute gets `503` and can be retried. Maestro's XML is parsed without DTD or external entity support, and reports containing a DOCTYPE are refused.
+- `POST /api/playwright/report` and `POST /api/maestro/report` accept only valid project API tokens (401 otherwise; 403 for another project's data); both endpoints check the token before reading the body. Tokens do not expire: store them in the CI secret store and revoke unused ones in Settings. The endpoints have no rate limit of their own; apply one at the proxy if needed. Uploads to one project take turns through a MySQL named lock (`GET_LOCK`, on a connection of their own outside the app's pool) so test case and run numbers stay unique; an upload that waits over a minute gets `503` and can be retried. Maestro's XML is parsed without DTD or external entity support, and reports containing a DOCTYPE are refused.
 - Public report links (`GET /share/runs/<token>`) are read-only and need no login. The token is 256 bits of randomness and is stored as is in `reportShares`, so anyone with read access to the database can open every shared report (they can read the run data directly anyway). The report shows project and run names, test case titles, statuses, error messages and comments; error messages from automation can contain internal host names or stack traces. Links last until a user disables or replaces them, their optional expiry passes, or the run or project is deleted. The page is served with a strict Content Security Policy (no scripts), `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, and is rate limited to 120 requests per minute per client IP and instance. `PUBLIC_SHARE_LINKS=false` turns the feature off.
-- Sessions are not revoked on password change.
 - No per-project permissions.
 - The login rate limiter is per instance (see [Scaling](#scaling)).
 - CSRF protection relies on the `SameSite=Lax` session cookie.
-- Security headers must be added at the proxy (see [Reverse Proxy and TLS](#reverse-proxy-and-tls)).
+- The app sends its own security headers, including a Content-Security-Policy (see [Reverse Proxy and TLS](#reverse-proxy-and-tls)).
+- Only JSON request bodies are read (no form posts), at most 1 MB outside the report endpoints, whose token is checked before their body is read. A login for an unknown account takes as long to refuse as a wrong password.
 - Use TLS to MySQL where the network is not trusted (`ssl` option in `DATABASE_URL`), and a database user limited to the QualityLoom database.
 - Keep dependencies updated: `pnpm audit`.
 
@@ -393,7 +392,7 @@ spec:
       targetPort: 3000
 ```
 
-Expose the Service through your ingress with TLS, a 50 MB body limit and security headers (see [Reverse Proxy and TLS](#reverse-proxy-and-tls)). Set `TRUST_PROXY` to match the number of hops in front of the pods.
+Expose the Service through your ingress with TLS, a 50 MB body limit for the report endpoints (see [Reverse Proxy and TLS](#reverse-proxy-and-tls)). Set `TRUST_PROXY` to match the number of hops in front of the pods.
 
 ---
 
@@ -443,7 +442,7 @@ Any platform that builds a `Dockerfile` and provides MySQL works; the same confi
 - [ ] `max_connections` sized for replicas × `connectionLimit`
 - [ ] Secret with `DATABASE_URL`, `JWT_SECRET`, `INITIAL_ADMIN_PASSWORD`
 - [ ] `TRUST_PROXY` set to the number of proxy hops
-- [ ] Proxy/ingress: TLS, forwarded headers, 50 MB body limit, security headers
+- [ ] Proxy/ingress: TLS, forwarded headers, 50 MB body limit
 - [ ] Network access to `POST /api/playwright/report` and `POST /api/maestro/report` restricted to CI networks/VPN
 - [ ] Public report links decided: keep them (and expose `/share/runs/*` if the app is internal but links must open from outside) or set `PUBLIC_SHARE_LINKS=false`
 - [ ] Automated database backups configured and a restore tested

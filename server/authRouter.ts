@@ -1,9 +1,7 @@
-import { COOKIE_NAME } from "@shared/const";
 import { Router } from "express";
 import { nanoid } from "nanoid";
 import { z } from "zod";
-import { createSessionToken, SESSION_TTL_MS, toPublicUser } from "./_core/auth";
-import { getSessionCookieOptions } from "./_core/cookies";
+import { startSession, toPublicUser } from "./_core/auth";
 import * as db from "./db";
 import { loginLimiter } from "./middleware/rateLimiter";
 import { comparePassword, hashPassword } from "./utils/password";
@@ -39,6 +37,12 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
+/**
+ * Compared against when the login matches no account, so an unknown login takes as long to reject as a wrong
+ * password: response times must not tell which accounts exist.
+ */
+const dummyHash = hashPassword(nanoid());
+
 const router = Router();
 
 // POST /api/auth/login: a plain Express route (not tRPC) so it can be rate limited per request
@@ -49,15 +53,13 @@ router.post("/login", loginLimiter, async (req, res) => {
   }
 
   const user = await db.getUserByEmail(parsed.data.login.toLowerCase());
-  if (!user?.passwordHash || !(await comparePassword(parsed.data.password, user.passwordHash))) {
+  const passwordMatches = await comparePassword(parsed.data.password, user?.passwordHash || (await dummyHash));
+  if (!user?.passwordHash || !passwordMatches) {
     return res.status(401).json({ success: false, error: "Invalid email/username or password" });
   }
 
   await db.touchLastSignedIn(user.id);
-  res.cookie(COOKIE_NAME, await createSessionToken(user.id), {
-    ...getSessionCookieOptions(req),
-    maxAge: SESSION_TTL_MS,
-  });
+  await startSession(req, res, user.id);
   return res.json({ success: true, user: toPublicUser(user) });
 });
 

@@ -33,7 +33,6 @@ We aim to resolve critical vulnerabilities within 30 days of the report.
 These are known and documented; please do not report them as new vulnerabilities:
 
 - **Reporter API tokens have no expiry and full write access to their project's runs.** A token can only report to the project it was created in, and it can be revoked at any time in Settings > Automation. The same token works for Playwright and Maestro uploads. Treat tokens as secrets (CI secret store), use one per pipeline, and revoke tokens you no longer use.
-- **Sessions are not revoked when a password changes.** A session cookie stays valid for one year or until `JWT_SECRET` is rotated (which signs everyone out).
 - **No per-project permissions.** Every signed-in user can see and change every project; only the admin panel is restricted to admins.
 - **The login rate limiter is per instance and in memory.** It allows 10 failed attempts per client IP per 15 minutes on each instance, so with N replicas the effective limit is up to N × 10, and it resets when an instance restarts.
 
@@ -42,7 +41,8 @@ These are known and documented; please do not report them as new vulnerabilities
 - Set `INITIAL_ADMIN_PASSWORD` (at least 8 characters) before the first start of any non-local deployment. Without it the `admin` account is created with password `admin`, and whoever reaches the URL first can sign in with it. Either way the account must change its password at first login.
 - Set `JWT_SECRET` to a long random value (`openssl rand -hex 32`) and keep it in a secret manager. The production app refuses the placeholder from `.env.example`.
 - Serve QualityLoom over HTTPS behind a reverse proxy and set `TRUST_PROXY` to the number of proxy hops (usually `1`), so login rate limiting sees real client IPs.
-- Add security headers (HSTS, `Content-Security-Policy`, `X-Frame-Options`) at the reverse proxy; the app sets none itself.
+- The app sends its own security headers (`Content-Security-Policy`, HSTS, `X-Frame-Options`, `nosniff`); don't add a second CSP at the proxy.
+- Sessions end after 12 hours without use and 30 days after sign-in. Adjust with `SESSION_IDLE_TIMEOUT_HOURS` and `SESSION_MAX_AGE_DAYS` if your policy requires shorter ones.
 - Use a dedicated MySQL user with access to the QualityLoom database only, and back the database up.
 - Keep dependencies updated: `pnpm audit` lists known vulnerabilities.
 

@@ -241,7 +241,7 @@ function ProjectCard({
 
 export default function ProjectSelection() {
   const [, setLocation] = useLocation();
-  const { user, logout } = useAuth({ redirectOnUnauthenticated: true });
+  const { user, logout, logoutEverywhere } = useAuth({ redirectOnUnauthenticated: true });
 
   // Create project dialog
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -441,6 +441,15 @@ export default function ProjectSelection() {
             >
               <LogOutIcon className="h-4 w-4 mr-2" />
               Sign out
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={logoutEverywhere}
+              title="End your sessions on every device and browser"
+              data-testid="sign-out-everywhere"
+            >
+              Sign out everywhere
             </Button>
           </div>
         )}

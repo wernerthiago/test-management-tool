@@ -56,7 +56,7 @@ cp .env.example .env
 Its defaults already match the compose database:
 
 ```env
-DATABASE_URL=mysql://test_user:test_password@127.0.0.1:3306/test_management_tool
+DATABASE_URL=mysql://test_user:test_password@127.0.0.1:3306/test_management_tool?allowPublicKeyRetrieval=true
 JWT_SECRET=your-super-secret-jwt-key-change-this-in-production
 TRUST_PROXY=0
 
@@ -111,7 +111,7 @@ Local development logs in exactly like production: email or username plus passwo
 
 **Example:**
 ```env
-DATABASE_URL=mysql://root:Pass%40123@localhost:3306/test_management_tool
+DATABASE_URL=mysql://root:Pass%40123@localhost:3306/test_management_tool?allowPublicKeyRetrieval=true
 ```
 
 ### Port 3000 Is Already in Use

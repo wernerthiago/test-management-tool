@@ -42,7 +42,7 @@ async function resolveConnectionConfig(databaseUrl?: string) {
     }
   }
   if (!url) throw new Error('DATABASE_URL not set for testUtils');
-  const m = url.match(/mysql:\/\/(.*?):(.*?)@(.*?):(\d+)\/(.*)/);
+  const m = url.match(/mysql:\/\/(.*?):(.*?)@(.*?):(\d+)\/([^?]*)/);
   if (!m) throw new Error('Invalid DATABASE_URL format');
   const parsed = {
     user: m[1],
@@ -61,7 +61,7 @@ async function resolveConnectionConfig(databaseUrl?: string) {
 // Every helper connects through here
 async function connect() {
   const cfg = await resolveConnectionConfig();
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user ?? 'root', password: cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password', database: cfg.database, timezone: 'Z' });
+  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user ?? 'root', password: cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password', database: cfg.database, timezone: 'Z', allowPublicKeyRetrieval: true });
   // In UTC like the app's sessions, so NOW(), CURRENT_TIMESTAMP and the Dates passed here mean the same as there
   await conn.query("SET time_zone = '+00:00'");
   return conn;
@@ -125,19 +125,67 @@ export async function getProjectByName(name: string) {
   return (rows as Array<{ id: string; teamId: string | null }>)[0] ?? null;
 }
 
+/**
+ * Starts a session for the user the way the app does at login: a row in `sessions` named by the SHA-256 of a random
+ * secret, and an HS256 JWT carrying that secret, to be used as the session cookie.
+ */
 export async function createSessionCookieForUser(userId: string, opts?: { name?: string; expiresInMs?: number }) {
+  const crypto = await import('crypto');
   const state = await readGlobalState();
   const secret = process.env.JWT_SECRET || state?.jwtSecret || 'test_jwt_secret';
-  const issuedAt = Date.now();
-  const expiresInMs = opts?.expiresInMs ?? 1000 * 60 * 60 * 24 * 365;
-  const expirationSeconds = Math.floor((issuedAt + expiresInMs) / 1000);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + (opts?.expiresInMs ?? 1000 * 60 * 60 * 24 * 30));
+  const sid = crypto.randomBytes(32).toString('base64url');
 
-  const token = await new SignJWT({ userId })
+  const conn = await connect();
+  await conn.query('INSERT INTO sessions (id, userId, createdAt, lastSeenAt, expiresAt) VALUES (?, ?, ?, ?, ?)', [
+    crypto.createHash('sha256').update(sid).digest('hex'),
+    userId,
+    now,
+    now,
+    expiresAt,
+  ]);
+  await conn.end();
+
+  return new SignJWT({ sid })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
-    .setExpirationTime(expirationSeconds)
+    .setExpirationTime(Math.floor(expiresAt.getTime() / 1000))
     .sign(new TextEncoder().encode(secret));
+}
 
-  return token;
+/** A session cookie in the format used before sessions were stored (a JWT naming the user), still validly signed. */
+export async function createLegacySessionCookieForUser(userId: string) {
+  const state = await readGlobalState();
+  const secret = process.env.JWT_SECRET || state?.jwtSecret || 'test_jwt_secret';
+  return new SignJWT({ userId })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setExpirationTime(Math.floor(Date.now() / 1000) + 60 * 60)
+    .sign(new TextEncoder().encode(secret));
+}
+
+/** The user a session cookie signs in as (`auth.me`), or null when the app does not accept it. */
+export async function whoAmI(request: import('@playwright/test').APIRequestContext, sessionCookie: string) {
+  const res = await request.get(new URL('/api/trpc/auth.me', await resolveBaseUrl()).toString(), {
+    headers: { Cookie: `app_session_id=${sessionCookie}` },
+  });
+  const body = await res.json();
+  return (body?.result?.data?.json ?? null) as { id: string; email: string } | null;
+}
+
+/** The user's stored sessions, oldest first. */
+export async function getSessionsByUser(userId: string) {
+  const conn = await connect();
+  const [rows] = await conn.query('SELECT id, lastSeenAt, expiresAt FROM sessions WHERE userId = ? ORDER BY createdAt', [userId]);
+  await conn.end();
+  return rows as Array<{ id: string; lastSeenAt: Date; expiresAt: Date }>;
+}
+
+/** Moves every session of the user back in time, as if it had last been used (or would expire) at the given times. */
+export async function ageUserSessions(userId: string, times: { lastSeenAt?: Date; expiresAt?: Date }) {
+  const conn = await connect();
+  if (times.lastSeenAt) await conn.query('UPDATE sessions SET lastSeenAt = ? WHERE userId = ?', [times.lastSeenAt, userId]);
+  if (times.expiresAt) await conn.query('UPDATE sessions SET expiresAt = ? WHERE userId = ?', [times.expiresAt, userId]);
+  await conn.end();
 }
 
 export async function createCustomField({
@@ -285,12 +333,14 @@ export async function getUserByLogin(login: string) {
 
 export async function deleteUserById(id: string) {
   const conn = await connect();
+  await conn.query('DELETE FROM sessions WHERE userId = ?', [id]);
   await conn.query('DELETE FROM users WHERE id = ?', [id]);
   await conn.end();
 }
 
 export async function deleteUserByLogin(login: string) {
   const conn = await connect();
+  await conn.query('DELETE s FROM sessions s JOIN users u ON u.id = s.userId WHERE u.email = ?', [login]);
   await conn.query('DELETE FROM users WHERE email = ?', [login]);
   await conn.end();
 }
@@ -302,12 +352,13 @@ export async function resolveBaseUrl() {
   return state?.baseUrl || 'http://localhost:3000';
 }
 
-/** Signs the browser context in as the given user by setting a session cookie. */
+/** Signs the browser context in as the given user by setting a session cookie; returns the cookie's value. */
 export async function signInAs(page: import('@playwright/test').Page, userId: string) {
   const token = await createSessionCookieForUser(userId);
   await page.context().addCookies([
     { name: 'app_session_id', value: token, domain: 'localhost', path: '/', httpOnly: true, secure: false },
   ]);
+  return token;
 }
 
 /** Inserts a reporter API token for a project and returns the plain token (as the UI would show once). */

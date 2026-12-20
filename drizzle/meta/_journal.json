@@ -120,6 +120,13 @@
       "when": 1797753673412,
       "tag": "0016_utc_timestamps",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "5",
+      "when": 1797782051606,
+      "tag": "0017_sessions",
+      "breakpoints": true
     }
   ]
 }

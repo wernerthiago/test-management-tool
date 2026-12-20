@@ -1,4 +1,4 @@
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 
 // Failed login attempts per client IP. Behind a reverse proxy, set TRUST_PROXY so the real client IP is used
 // (otherwise every user shares the proxy's IP and one person's typos lock everyone out).

@@ -75,7 +75,9 @@ export default async function globalSetup(config: FullConfig) {
   const dbPort = Number(process.env.DB_PORT || 3306);
 
   // Connect to MySQL as root and create the database and user
-  const conn = await mysql.createConnection({ host, port: dbPort, user: 'root', password: root });
+  // allowPublicKeyRetrieval: a fresh MySQL 8 (CI) needs the server's RSA key for caching_sha2_password before it has
+  // cached the account, and mysql2 only fetches it over a connection without TLS when allowed. Fine for a local test server
+  const conn = await mysql.createConnection({ host, port: dbPort, user: 'root', password: root, allowPublicKeyRetrieval: true });
   await conn.query(`CREATE DATABASE \`${dbName}\`;`);
   // Set right away so that teardown drops the database even if the rest of setup fails (e.g. the app can't start)
   process.env[DB_NAME_ENV] = dbName;
@@ -88,7 +90,7 @@ export default async function globalSetup(config: FullConfig) {
   await conn.end();
 
   // Set DATABASE_URL for the app and drizzle
-  const databaseUrl = `mysql://${user}:${password}@${host}:${dbPort}/${dbName}`;
+  const databaseUrl = `mysql://${user}:${password}@${host}:${dbPort}/${dbName}?allowPublicKeyRetrieval=true`;
   process.env.DATABASE_URL = databaseUrl;
 
   // Ensure a JWT_SECRET is set for signing session cookies in tests

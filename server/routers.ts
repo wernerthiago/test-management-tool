@@ -1,6 +1,4 @@
-import { COOKIE_NAME } from "@shared/const";
-import { getSessionCookieOptions } from "./_core/cookies";
-import { toPublicUser } from "./_core/auth";
+import { clearSessionCookie, toPublicUser } from "./_core/auth";
 import { adminProcedure, authedProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { z } from "zod";
 import { nanoid } from "nanoid";
@@ -27,12 +25,17 @@ async function assertNotLastAdmin(userId: string) {
 export const appRouter = router({
   auth: router({
     me: publicProcedure.query(({ ctx }) => (ctx.user ? toPublicUser(ctx.user) : null)),
-    logout: publicProcedure.mutation(({ ctx }) => {
-      const cookieOptions = getSessionCookieOptions(ctx.req);
-      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
-      return {
-        success: true,
-      } as const;
+    /** Ends this session: its cookie stops working even if it was copied. */
+    logout: publicProcedure.mutation(async ({ ctx }) => {
+      if (ctx.sessionId) await db.deleteSession(ctx.sessionId);
+      clearSessionCookie(ctx.req, ctx.res);
+      return { success: true } as const;
+    }),
+    /** Ends every session of the signed-in user, on every device, this one included. */
+    logoutEverywhere: authedProcedure.mutation(async ({ ctx }) => {
+      await db.deleteUserSessions(ctx.user.id);
+      clearSessionCookie(ctx.req, ctx.res);
+      return { success: true } as const;
     }),
     changePassword: authedProcedure
       .input(z.object({ currentPassword: z.string().min(1), newPassword: z.string() }))
@@ -48,6 +51,8 @@ export const appRouter = router({
           throw new TRPCError({ code: "BAD_REQUEST", message: strength.errors.join(". ") });
         }
         await db.updateUserPassword(ctx.user.id, await hashPassword(input.newPassword), false);
+        // Whoever knew the old password may hold a session: end all of them but this one
+        await db.deleteUserSessions(ctx.user.id, ctx.sessionId ?? undefined);
         return { success: true } as const;
       }),
   }),
@@ -95,6 +100,8 @@ export const appRouter = router({
           throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
         }
         await db.updateUserPassword(input.userId, await hashPassword(input.temporaryPassword), true);
+        // The user signs in again with the temporary password, on every device
+        await db.deleteUserSessions(input.userId);
         return { success: true } as const;
       }),
 

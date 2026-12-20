@@ -27,7 +27,7 @@ No migration command is needed: the app applies all database migrations from `dr
 
 ```bash
 # Database (MySQL 8). Matches the `db` service in docker-compose.yml
-DATABASE_URL=mysql://test_user:test_password@127.0.0.1:3306/test_management_tool
+DATABASE_URL=mysql://test_user:test_password@127.0.0.1:3306/test_management_tool?allowPublicKeyRetrieval=true
 
 # Signs login sessions. At least 32 characters; the app refuses to start otherwise
 JWT_SECRET=your-super-secret-jwt-key-change-this-in-production

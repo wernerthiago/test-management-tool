@@ -1,4 +1,5 @@
 import { Page, Locator } from '@playwright/test';
+import { resolveBaseUrl } from '../testUtils';
 
 export class ChangePasswordPage {
   readonly page: Page;
@@ -15,6 +16,10 @@ export class ChangePasswordPage {
     this.newPasswordInput = page.getByTestId('new-password');
     this.confirmPasswordInput = page.getByTestId('confirm-password');
     this.submitButton = page.getByTestId('change-password-submit');
+  }
+
+  async goto() {
+    await this.page.goto(new URL('/change-password', await resolveBaseUrl()).toString());
   }
 
   async changePassword(currentPassword: string, newPassword: string) {
