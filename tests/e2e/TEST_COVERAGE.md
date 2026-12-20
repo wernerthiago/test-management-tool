@@ -15,7 +15,7 @@ This document provides a complete overview of the e2e test coverage for QualityL
 |--------------|-------------|--------|----------------|-----------|
 | Home / health checks | 2 | ✅ Passing | App loads, `/health` OK, `/health/ready` reports the database | `home.spec.ts` |
 | Projects | 2 | ✅ Passing | Project deletion removes everything in the project, and nothing else | `projects.spec.ts` |
-| Teams | 8 | ✅ Passing | Create, rename, add a project, move projects between teams and out of them, delete only a team without projects | `teams.spec.ts` |
+| Teams | 12 | ✅ Passing | Create, rename, add a project, move projects between teams and out of them, delete only a team without projects, collapse and expand sections (one, "No team", all at once; kept after a reload) | `teams.spec.ts` |
 | Settings: folders and custom fields | 6 | ✅ Passing | Deleting a folder moves its test cases and subfolders to its parent or the root; deleting a custom field deletes its values | `settings.spec.ts` |
 | Test Cases | 29 (1 skipped) | ✅ Passing | ~94% | `testcases.spec.ts` |
 | Test Runs | 45 (5 skipped) | ✅ Passing | ~95% | `testruns.spec.ts` |
@@ -140,12 +140,16 @@ Database checks use `utils.countOwnedRows('project' | 'testCase' | 'testRun' | '
 
 **Test File**: `tests/e2e/teams.spec.ts` · **Page Object**: `ProjectSelectionPage.ts` (`teamSection(name)`, `noTeamSection`, `createTeam`, `editTeam`, `addProjectToTeam`, `moveProject`, `openDeleteTeam`, team toasts)
 
-Teams group projects on the landing page; they grant no permissions. Each test creates a user and signs in; teams and projects it needs are inserted directly (`utils.createTestTeam`, `utils.createTestProject({ teamId })`) with unique names, because the landing page lists the teams and projects of every test running in parallel. `afterEach` deletes the test's projects (`utils.deleteProjectData`), teams (`utils.deleteTeamById`; teams created through the UI are found by name) and the user.
+Teams group projects on the landing page; they grant no permissions. Each section's heading button (`sectionToggle`) expands and collapses its projects; collapsed sections are kept in `localStorage`, which every test gets empty (its own browser context). Each test creates a user and signs in; teams and projects it needs are inserted directly (`utils.createTestTeam`, `utils.createTestProject({ teamId })`) with unique names, because the landing page lists the teams and projects of every test running in parallel. `afterEach` deletes the test's projects (`utils.deleteProjectData`), teams (`utils.deleteTeamById`; teams created through the UI are found by name) and the user.
 
 | Test | Behavior verified |
 |------|-------------------|
 | should create a team | "Create Team" adds a section with the description and "0 projects"; the row records the creator |
 | should create a project in a team | The team's "Add project" button creates the project in that team (`teamId` set), opens it, and the landing page lists it in the team's section |
+| should collapse and expand a team's projects, keeping its header | The heading button hides the team's cards (`aria-expanded` false) while the count ("1 project") and "Add project" stay; clicking again shows them |
+| should keep a team collapsed after the page is reloaded | A collapsed team stays collapsed after a reload; another team stays expanded |
+| should collapse and expand the projects in no team | The "No team" section collapses and expands like a team |
+| should collapse and expand every team at once | "Collapse all" hides every section's cards and becomes "Expand all", which shows them again |
 | should move a project to another team | "Move to another team" moves the card to the other team's section and updates `teamId` |
 | should move a project out of its team | Choosing "No team" lists the project under "No team" and clears `teamId` |
 | should rename a team | Editing a team changes its name and description on the page and in the database |

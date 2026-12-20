@@ -25,6 +25,8 @@ export class ProjectSelectionPage {
   readonly teamDeletedToast: Locator;
   readonly projectMovedToast: Locator;
   readonly teamHasProjectsToast: Locator;
+  /** "Collapse all" / "Expand all", shown when there are two sections or more */
+  readonly toggleAllTeamsButton: Locator;
 
   constructor(page: Page) {
     this.page = page;
@@ -49,6 +51,7 @@ export class ProjectSelectionPage {
     this.teamUpdatedToast = page.getByText('Team updated');
     this.teamDeletedToast = page.getByText('Team deleted');
     this.projectMovedToast = page.getByText('Project moved');
+    this.toggleAllTeamsButton = page.getByTestId('toggle-all-teams');
     this.teamHasProjectsToast = page.getByText('This team still has projects. Delete them or move them to another team before deleting the team.');
   }
 
@@ -69,6 +72,11 @@ export class ProjectSelectionPage {
   /** The section listing a team's projects, found by the team's name. */
   teamSection(name: string) {
     return this.page.getByTestId('team-section').filter({ has: this.page.getByRole('heading', { name, exact: true }) });
+  }
+
+  /** The button in a section's heading that expands and collapses its projects (aria-expanded tells which). */
+  sectionToggle(section: Locator) {
+    return section.getByTestId('team-toggle');
   }
 
   async createTeam(name: string, description?: string) {
