@@ -4,14 +4,13 @@ import { createServer } from "http";
 import path from "path";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { migrate } from "drizzle-orm/mysql2/migrator";
-import mysql from "mysql2/promise";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import playwrightReporter from "../playwrightReporter";
 import maestroReporter from "../maestroReporter";
 import shareRouter from "../shareRouter";
 import authRouter, { ensureDefaultAdmin } from "../authRouter";
-import { closeDb, getDb, pingDb } from "../db";
+import { closeDb, getDb, openConnection, pingDb } from "../db";
 import { serveStatic, setupVite } from "./vite";
 import { validateEnvironment, getEnvSummary } from "../utils/env-validation";
 
@@ -28,7 +27,7 @@ async function prepareDatabase() {
   if (!db) throw new Error("Could not connect to the database (check DATABASE_URL)");
 
   // GET_LOCK is held by a session, so it needs its own connection for the whole critical section
-  const lockConnection = await mysql.createConnection(process.env.DATABASE_URL!);
+  const lockConnection = await openConnection();
   try {
     const [rows] = await lockConnection.query("SELECT GET_LOCK(?, ?) AS acquired", [STARTUP_LOCK, STARTUP_LOCK_TIMEOUT_S]);
     if ((rows as Array<{ acquired: number | null }>)[0]?.acquired !== 1) {

@@ -369,6 +369,32 @@ test.describe("Run reports: HTML export and public links", () => {
     await expect(runPage.shareStatusText).toContainText("Last viewed");
   });
 
+  test("should record a view of the link at most once a minute", async ({
+    page,
+    utils,
+  }) => {
+    const run = await seedRun(utils, [
+      { title: "Only case", status: "passed" },
+    ]);
+    const url = `${baseUrl}${await utils.createReportShare({ testRunId: run.id, projectId })}`;
+    // Whole seconds: MySQL rounds stored times to the second
+    const halfAMinuteAgo = new Date(Math.floor(Date.now() / 1000) * 1000 - 30_000);
+    await utils.setReportShareLastViewedAt(run.id, halfAMinuteAgo);
+
+    expect((await page.request.get(url)).status()).toBe(200);
+
+    // Compared with MySQL's NOW(): holds only when the app and MySQL agree on the time zone
+    expect((await utils.getReportShareByRun(run.id))!.lastViewedAt).toEqual(
+      halfAMinuteAgo
+    );
+    await utils.setReportShareLastViewedAt(run.id, new Date(Date.now() - 120_000));
+    const viewedFrom = Date.now() - 1000;
+    expect((await page.request.get(url)).status()).toBe(200);
+    const lastViewedAt = (await utils.getReportShareByRun(run.id))!.lastViewedAt!.getTime();
+    expect(lastViewedAt).toBeGreaterThanOrEqual(viewedFrom);
+    expect(lastViewedAt).toBeLessThanOrEqual(Date.now() + 1000);
+  });
+
   test("should export the run as a self-contained HTML file", async ({
     page,
     utils,

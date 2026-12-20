@@ -1,7 +1,8 @@
 import { createHash } from "crypto";
 import { eq, desc, and, asc, sql, inArray, isNotNull, type SQL } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/mysql2";
+import { drizzle, type MySql2Database } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
+import type { PoolConnection as CallbackPoolConnection } from "mysql2";
 import { nanoid } from "nanoid";
 import { runCompletedAt } from "./ingest/plan";
 import {
@@ -35,13 +36,39 @@ import {
   InsertReportShare,
 } from "../drizzle/schema";
 
-let _db: ReturnType<typeof drizzle> | null = null;
+let _db: (MySql2Database & { $client: mysql.Pool }) | null = null;
 type Transaction = Parameters<Parameters<ReturnType<typeof drizzle>["transaction"]>[0]>[0];
+
+/**
+ * Every session works in UTC. Drizzle writes and reads TIMESTAMP columns as UTC wall-clock time, so MySQL's NOW() and
+ * its CURRENT_TIMESTAMP defaults must use UTC too, whatever time zone the MySQL server runs in.
+ */
+const UTC_SESSION = "SET time_zone = '+00:00'";
+
+/** A connection of its own (named locks, the ingest transaction), in UTC like the pool's. */
+export async function openConnection() {
+  const connection = await mysql.createConnection(process.env.DATABASE_URL!);
+  try {
+    await connection.query(UTC_SESSION);
+  } catch (error) {
+    await connection.end().catch(() => {});
+    throw error;
+  }
+  return connection;
+}
 
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
-      _db = drizzle(process.env.DATABASE_URL);
+      const pool = mysql.createPool(process.env.DATABASE_URL);
+      // Emitted with the underlying callback-style connection (despite the promise typings), before the pool hands it
+      // out: the SET is queued ahead of every query that connection will run
+      pool.on("connection", connection => {
+        (connection as unknown as CallbackPoolConnection).query(UTC_SESSION, error => {
+          if (error) console.error("[Database] Could not set the session time zone to UTC:", error);
+        });
+      });
+      _db = drizzle({ client: pool });
     } catch (error) {
       console.warn("[Database] Failed to connect:", error);
       _db = null;
@@ -823,7 +850,7 @@ export async function recordAutomationRun(input: {
   plan: (cases: TestCaseRef[]) => AutomationRunPlan;
 }) {
   if (!process.env.DATABASE_URL) throw new Error("Database not available");
-  const connection = await mysql.createConnection(process.env.DATABASE_URL);
+  const connection = await openConnection();
   const lockName = "qualityloom_ingest_" + createHash("sha256").update(input.projectId).digest("hex").slice(0, 40);
   try {
     const [rows] = await connection.query("SELECT GET_LOCK(?, ?) AS acquired", [lockName, INGEST_LOCK_TIMEOUT_S]);
