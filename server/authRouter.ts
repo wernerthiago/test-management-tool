@@ -4,6 +4,7 @@ import { z } from "zod";
 import { startSession, toPublicUser } from "./_core/auth";
 import * as db from "./db";
 import { loginLimiter } from "./middleware/rateLimiter";
+import { isLocked, lockoutPolicy, loginFailedMessage } from "./utils/loginLockout";
 import { comparePassword, hashPassword } from "./utils/password";
 
 /** Login identifier of the account created on first start. */
@@ -54,11 +55,17 @@ router.post("/login", loginLimiter, async (req, res) => {
 
   const user = await db.getUserByEmail(parsed.data.login.toLowerCase());
   const passwordMatches = await comparePassword(parsed.data.password, user?.passwordHash || (await dummyHash));
+  const policy = lockoutPolicy();
+  // A locked account is refused even with the right password, with the same answer as a wrong one
+  if (user && isLocked(user)) {
+    return res.status(401).json({ success: false, error: loginFailedMessage(policy) });
+  }
   if (!user?.passwordHash || !passwordMatches) {
-    return res.status(401).json({ success: false, error: "Invalid email/username or password" });
+    if (user) await db.recordFailedLogin(user.id, policy);
+    return res.status(401).json({ success: false, error: loginFailedMessage(policy) });
   }
 
-  await db.touchLastSignedIn(user.id);
+  await db.recordSuccessfulLogin(user.id);
   await startSession(req, res, user.id);
   return res.json({ success: true, user: toPublicUser(user) });
 });

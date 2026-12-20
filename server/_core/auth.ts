@@ -12,6 +12,7 @@ import {
   shouldTouchSession,
 } from "../utils/session";
 import { getSessionCookieOptions } from "./cookies";
+import { isLocked } from "../utils/loginLockout";
 import { ENV } from "./env";
 
 const sessionSecret = () => new TextEncoder().encode(ENV.cookieSecret);
@@ -79,6 +80,8 @@ export function toPublicUser(user: User) {
     mustChangePassword: user.mustChangePassword,
     createdAt: user.createdAt,
     lastSignedIn: user.lastSignedIn,
+    /** Set while the account is locked after too many wrong passwords */
+    lockedUntil: isLocked(user) ? user.lockedUntil : null,
   };
 }
 

@@ -102,9 +102,68 @@ test.describe('Authentication', () => {
     const changePassword = new ChangePasswordPage(page);
     await expect(changePassword.title).toBeVisible();
 
-    await changePassword.changePassword('Temp-Pass-123', 'weakpassword');
+    await changePassword.changePassword('Temp-Pass-123', 'Sh0rt-Pass!');
 
-    await expect(page.getByText('Password must contain at least one uppercase letter', { exact: false })).toBeVisible();
+    await expect(page.getByText('Password must be at least 12 characters', { exact: false })).toBeVisible();
+    await expect(page).toHaveURL(/\/change-password$/);
+  });
+
+  test('should accept a long passphrase without uppercase letters, digits or symbols', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Temp-Pass-123', mustChangePassword: true });
+    await utils.signInAs(page, user.id);
+    const changePassword = new ChangePasswordPage(page);
+    await changePassword.goto();
+
+    await changePassword.changePassword('Temp-Pass-123', 'correct horse battery staple');
+
+    await expect(new ProjectSelectionPage(page).heading).toBeVisible();
+    expect((await utils.getUserByLogin(user.email)).mustChangePassword).toBe(0);
+  });
+
+  test('should lock an account at the 10th wrong password and refuse even the right one', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+    await utils.setLoginLockout(user.id, { failedLoginCount: 9, failedLoginWindowStart: new Date() });
+    const login = new LoginPage(page);
+    await login.goto();
+
+    await login.login(user.email, 'wrong-password');
+    await expect(login.invalidCredentialsMessage).toBeVisible();
+    const lockedUntil = (await utils.getLoginLockout(user.id)).lockedUntil;
+    expect(lockedUntil!.getTime() - Date.now()).toBeGreaterThan(14 * 60_000);
+
+    await login.goto();
+    await login.login(user.email, 'Corr3ct-Pass!');
+
+    // Same message as a wrong password: a sign-in attempt does not reveal that the account is locked
+    await expect(login.invalidCredentialsMessage).toBeVisible();
+    await expect(page).toHaveURL(/\/login$/);
+  });
+
+  test('should let a user sign in again once the lock has ended', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+    await utils.setLoginLockout(user.id, { failedLoginCount: 4, failedLoginWindowStart: new Date(), lockedUntil: new Date(Date.now() - 1000) });
+    const login = new LoginPage(page);
+    await login.goto();
+
+    await login.login(user.email, 'Corr3ct-Pass!');
+
+    await expect(new ProjectSelectionPage(page).heading).toBeVisible();
+    expect(await utils.getLoginLockout(user.id)).toEqual({ failedLoginCount: 0, failedLoginWindowStart: null, lockedUntil: null });
+  });
+
+  test('should count wrong current passwords on the change password page toward the lockout', async ({ page, utils }) => {
+    const user = await createUser(utils, { password: 'Corr3ct-Pass!', mustChangePassword: false });
+    await utils.setLoginLockout(user.id, { failedLoginCount: 9, failedLoginWindowStart: new Date() });
+    await utils.signInAs(page, user.id);
+    const changePassword = new ChangePasswordPage(page);
+    await changePassword.goto();
+
+    await changePassword.changePassword('wrong-password', STRONG_PASSWORD);
+    await expect(changePassword.wrongCurrentPasswordMessage).toBeVisible();
+
+    await changePassword.changePassword('Corr3ct-Pass!', STRONG_PASSWORD);
+
+    await expect(changePassword.lockedMessage).toBeVisible();
     await expect(page).toHaveURL(/\/change-password$/);
   });
 

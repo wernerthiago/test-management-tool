@@ -320,7 +320,7 @@ export async function createTestExecution({
 /** Sets a user's password (and whether it must be changed at next login), looked up by login identifier. */
 export async function setUserPassword(login: string, password: string, mustChangePassword: boolean) {
   const conn = await connect();
-  await conn.query('UPDATE users SET passwordHash = ?, mustChangePassword = ? WHERE email = ?', [await hashTestPassword(password), mustChangePassword ? 1 : 0, login]);
+  await conn.query('UPDATE users SET passwordHash = ?, mustChangePassword = ?, failedLoginCount = 0, failedLoginWindowStart = NULL, lockedUntil = NULL WHERE email = ?', [await hashTestPassword(password), mustChangePassword ? 1 : 0, login]);
   await conn.end();
 }
 
@@ -329,6 +329,23 @@ export async function getUserByLogin(login: string) {
   const [rows] = await conn.query('SELECT id, name, email, role, mustChangePassword FROM users WHERE email = ?', [login]);
   await conn.end();
   return (rows as any[])[0] ?? null;
+}
+
+type LoginLockout = { failedLoginCount: number; failedLoginWindowStart: Date | null; lockedUntil: Date | null };
+
+/** Sets the user's wrong-password count and lock directly, e.g. to start one attempt short of the limit. */
+export async function setLoginLockout(userId: string, state: Partial<LoginLockout>) {
+  const conn = await connect();
+  const full: LoginLockout = { failedLoginCount: 0, failedLoginWindowStart: null, lockedUntil: null, ...state };
+  await conn.query('UPDATE users SET failedLoginCount = ?, failedLoginWindowStart = ?, lockedUntil = ? WHERE id = ?', [full.failedLoginCount, full.failedLoginWindowStart, full.lockedUntil, userId]);
+  await conn.end();
+}
+
+export async function getLoginLockout(userId: string) {
+  const conn = await connect();
+  const [rows] = await conn.query('SELECT failedLoginCount, failedLoginWindowStart, lockedUntil FROM users WHERE id = ?', [userId]);
+  await conn.end();
+  return (rows as LoginLockout[])[0] ?? null;
 }
 
 export async function deleteUserById(id: string) {

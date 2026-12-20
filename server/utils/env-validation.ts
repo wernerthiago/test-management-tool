@@ -26,7 +26,13 @@ export function validateEnvironment() {
     process.exit(1);
   }
 
-  for (const name of ["SESSION_IDLE_TIMEOUT_HOURS", "SESSION_MAX_AGE_DAYS"]) {
+  const attempts = process.env.LOGIN_MAX_FAILED_ATTEMPTS;
+  if (attempts !== undefined && attempts.trim() !== "" && !(Number.isInteger(Number(attempts)) && Number(attempts) > 0)) {
+    console.error("❌ LOGIN_MAX_FAILED_ATTEMPTS must be a positive whole number.");
+    process.exit(1);
+  }
+
+  for (const name of ["SESSION_IDLE_TIMEOUT_HOURS", "SESSION_MAX_AGE_DAYS", "LOGIN_LOCKOUT_MINUTES"]) {
     const value = process.env[name];
     if (value !== undefined && value.trim() !== "" && !(Number.isFinite(Number(value)) && Number(value) > 0)) {
       console.error(`❌ ${name} must be a positive number.`);

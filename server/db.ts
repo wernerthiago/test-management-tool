@@ -5,6 +5,7 @@ import mysql from "mysql2/promise";
 import type { PoolConnection as CallbackPoolConnection } from "mysql2";
 import { nanoid } from "nanoid";
 import { runCompletedAt } from "./ingest/plan";
+import { afterFailedAttempt, UNLOCKED, type LockoutPolicy, type LockoutState } from "./utils/loginLockout";
 import {
   InsertUser,
   users,
@@ -680,10 +681,42 @@ export async function updateUserRole(userId: string, role: "admin" | "user") {
   await db.update(users).set({ role }).where(eq(users.id, userId));
 }
 
-export async function touchLastSignedIn(userId: string) {
+/** A successful sign-in: records when, and forgets earlier wrong passwords. */
+export async function recordSuccessfulLogin(userId: string) {
   const db = await getDb();
   if (!db) return;
-  await db.update(users).set({ lastSignedIn: new Date() }).where(eq(users.id, userId));
+  await db.update(users).set({ lastSignedIn: new Date(), ...UNLOCKED }).where(eq(users.id, userId));
+}
+
+/**
+ * Counts a wrong password for the account and locks it when that reaches the limit. The user row is locked for the
+ * read-modify-write (by primary key, so only that row), so simultaneous attempts all count.
+ */
+export async function recordFailedLogin(userId: string, policy: LockoutPolicy): Promise<LockoutState | null> {
+  const db = await getDb();
+  if (!db) return null;
+  return db.transaction(async tx => {
+    const [current] = await tx
+      .select({
+        failedLoginCount: users.failedLoginCount,
+        failedLoginWindowStart: users.failedLoginWindowStart,
+        lockedUntil: users.lockedUntil,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for("update");
+    if (!current) return null;
+    const next = afterFailedAttempt(current, policy);
+    await tx.update(users).set(next).where(eq(users.id, userId));
+    return next;
+  });
+}
+
+/** Lifts a lockout and forgets earlier wrong passwords (admin unlock, password reset or change). */
+export async function clearLoginLockout(userId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.update(users).set(UNLOCKED).where(eq(users.id, userId));
 }
 
 export async function countAdmins() {

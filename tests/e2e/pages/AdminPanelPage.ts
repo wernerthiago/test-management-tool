@@ -74,6 +74,14 @@ export class AdminPanelPage {
     await this.resetPasswordSubmit.click();
   }
 
+  lockedBadge(login: string): Locator {
+    return this.userRow(login).getByTestId('admin-user-locked');
+  }
+
+  async unlockUser(login: string) {
+    await this.userRow(login).getByTestId('admin-unlock-user').click();
+  }
+
   async deleteUser(login: string) {
     await this.userRow(login).getByTestId('admin-delete-user').click();
     await this.deleteConfirmButton.click();

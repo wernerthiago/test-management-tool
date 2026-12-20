@@ -34,7 +34,7 @@ These are known and documented; please do not report them as new vulnerabilities
 
 - **Reporter API tokens have no expiry and full write access to their project's runs.** A token can only report to the project it was created in, and it can be revoked at any time in Settings > Automation. The same token works for Playwright and Maestro uploads. Treat tokens as secrets (CI secret store), use one per pipeline, and revoke tokens you no longer use.
 - **No per-project permissions.** Every signed-in user can see and change every project; only the admin panel is restricted to admins.
-- **The login rate limiter is per instance and in memory.** It allows 10 failed attempts per client IP per 15 minutes on each instance, so with N replicas the effective limit is up to N × 10, and it resets when an instance restarts.
+- **The per-IP login rate limiter is per instance and in memory.** It allows 10 failed attempts per client IP per 15 minutes on each instance, so with N replicas the effective limit is up to N × 10, and it resets when an instance restarts. The per-account lockout (10 wrong passwords in 15 minutes lock the account for 15 minutes) is stored in the database and has neither limitation; but anyone who knows a login can lock that account for 15 minutes at a time.
 
 ## Securing a Deployment
 

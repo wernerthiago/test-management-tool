@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import * as db from "./db";
 import { TRPCError } from "@trpc/server";
 import { comparePassword, hashPassword, validatePasswordStrength } from "./utils/password";
+import { isLocked, lockoutPolicy } from "./utils/loginLockout";
 import { apiTokenDisplayPrefix, generateApiToken, hashApiToken } from "./utils/apiToken";
 import { generateShareToken, publicShareLinksEnabled, renderRunReportById, toShareInfo } from "./reports/shareLinks";
 
@@ -12,7 +13,12 @@ const roleSchema = z.enum(["admin", "user"]);
 const TEAM_NOT_FOUND_MSG = "Team not found";
 const TEAM_HAS_PROJECTS_MSG =
   "This team still has projects. Delete them or move them to another team before deleting the team.";
-const temporaryPasswordSchema = z.string().min(8, "Temporary password must be at least 8 characters");
+/** Same rules as a password the user chooses (they replace it at first sign-in anyway). */
+const temporaryPasswordSchema = z.string().superRefine((value, ctx) => {
+  for (const message of validatePasswordStrength(value).errors) {
+    ctx.addIssue({ code: "custom", message: message.replace(/^Password/, "Temporary password") });
+  }
+});
 
 /** Refuses changes that would leave QualityLoom without any admin. */
 async function assertNotLastAdmin(userId: string) {
@@ -40,17 +46,27 @@ export const appRouter = router({
     changePassword: authedProcedure
       .input(z.object({ currentPassword: z.string().min(1), newPassword: z.string() }))
       .mutation(async ({ ctx, input }) => {
+        // A wrong current password is a password guess too: it counts toward the same lockout as sign-in
+        const policy = lockoutPolicy();
+        if (isLocked(ctx.user)) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message: `Too many wrong passwords. Try again in ${Math.round(policy.lockoutMs / 60_000)} minutes.`,
+          });
+        }
         if (!ctx.user.passwordHash || !(await comparePassword(input.currentPassword, ctx.user.passwordHash))) {
+          await db.recordFailedLogin(ctx.user.id, policy);
           throw new TRPCError({ code: "BAD_REQUEST", message: "Current password is incorrect" });
         }
         if (input.newPassword === input.currentPassword) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "New password must be different from the current one" });
         }
-        const strength = validatePasswordStrength(input.newPassword);
+        const strength = validatePasswordStrength(input.newPassword, { login: ctx.user.email });
         if (!strength.valid) {
           throw new TRPCError({ code: "BAD_REQUEST", message: strength.errors.join(". ") });
         }
         await db.updateUserPassword(ctx.user.id, await hashPassword(input.newPassword), false);
+        await db.clearLoginLockout(ctx.user.id);
         // Whoever knew the old password may hold a session: end all of them but this one
         await db.deleteUserSessions(ctx.user.id, ctx.sessionId ?? undefined);
         return { success: true } as const;
@@ -72,6 +88,9 @@ export const appRouter = router({
       .mutation(async ({ input }) => {
         if (await db.getUserByEmail(input.email)) {
           throw new TRPCError({ code: "CONFLICT", message: "A user with this email already exists" });
+        }
+        if (input.temporaryPassword.trim().toLowerCase() === input.email) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Temporary password must not be the user's email or username" });
         }
         const id = nanoid();
         await db.createUser({
@@ -96,12 +115,28 @@ export const appRouter = router({
     resetPassword: adminProcedure
       .input(z.object({ userId: z.string(), temporaryPassword: temporaryPasswordSchema }))
       .mutation(async ({ input }) => {
+        const target = await db.getUserById(input.userId);
+        if (!target) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
+        }
+        if (target.email && input.temporaryPassword.trim().toLowerCase() === target.email.toLowerCase()) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Temporary password must not be the user's email or username" });
+        }
+        await db.updateUserPassword(input.userId, await hashPassword(input.temporaryPassword), true);
+        await db.clearLoginLockout(input.userId);
+        // The user signs in again with the temporary password, on every device
+        await db.deleteUserSessions(input.userId);
+        return { success: true } as const;
+      }),
+
+    /** Lifts a lockout after too many wrong passwords, before it ends by itself. */
+    unlockUser: adminProcedure
+      .input(z.object({ userId: z.string() }))
+      .mutation(async ({ input }) => {
         if (!(await db.getUserById(input.userId))) {
           throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
         }
-        await db.updateUserPassword(input.userId, await hashPassword(input.temporaryPassword), true);
-        // The user signs in again with the temporary password, on every device
-        await db.deleteUserSessions(input.userId);
+        await db.clearLoginLockout(input.userId);
         return { success: true } as const;
       }),
 

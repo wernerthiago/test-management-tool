@@ -13,7 +13,9 @@ export class LoginPage {
     this.identifierInput = page.getByTestId('login-identifier');
     this.passwordInput = page.getByTestId('login-password');
     this.submitButton = page.getByTestId('login-submit');
-    this.invalidCredentialsMessage = page.getByText('Invalid email/username or password');
+    this.invalidCredentialsMessage = page.getByText(
+      'Invalid email/username or password. After 10 failed attempts the account is locked for 15 minutes.'
+    );
   }
 
   async goto() {

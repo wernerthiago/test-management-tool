@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { formatDistanceToNow } from "date-fns";
-import { ArrowLeftIcon, KeyRoundIcon, ShieldIcon, TrashIcon, UserPlusIcon } from "lucide-react";
+import { ArrowLeftIcon, KeyRoundIcon, LockOpenIcon, ShieldIcon, TrashIcon, UserPlusIcon } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -71,6 +71,13 @@ export default function AdminPanel() {
       toast.success("Temporary password set; the user must change it at next login");
       setResetTarget(null);
       setResetPassword("");
+      refresh();
+    },
+    onError: (error) => toast.error(error.message),
+  });
+  const unlockUser = trpc.admin.unlockUser.useMutation({
+    onSuccess: () => {
+      toast.success("Account unlocked");
       refresh();
     },
     onError: (error) => toast.error(error.message),
@@ -170,17 +177,38 @@ export default function AdminPanel() {
                             </SelectContent>
                           </Select>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="space-x-1">
                           {user.mustChangePassword ? (
                             <Badge variant="secondary">Must change password</Badge>
                           ) : (
                             <Badge variant="outline">Active</Badge>
+                          )}
+                          {user.lockedUntil && (
+                            <Badge
+                              variant="destructive"
+                              title={`Too many wrong passwords; unlocks by itself at ${new Date(user.lockedUntil).toLocaleTimeString()}`}
+                              data-testid="admin-user-locked"
+                            >
+                              Locked
+                            </Badge>
                           )}
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">
                           {user.lastSignedIn ? formatDistanceToNow(new Date(user.lastSignedIn), { addSuffix: true }) : "—"}
                         </TableCell>
                         <TableCell className="text-right space-x-2">
+                          {user.lockedUntil && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={unlockUser.isPending}
+                              onClick={() => unlockUser.mutate({ userId: user.id })}
+                              data-testid="admin-unlock-user"
+                            >
+                              <LockOpenIcon className="h-4 w-4 mr-1" />
+                              Unlock
+                            </Button>
+                          )}
                           <Button
                             variant="outline"
                             size="sm"
@@ -254,7 +282,7 @@ export default function AdminPanel() {
                 value={newPassword}
                 onChange={setNewPassword}
               />
-              <p className="text-xs text-muted-foreground">At least 8 characters. Generate one, then copy it to share with the user.</p>
+              <p className="text-xs text-muted-foreground">At least 12 characters. Generate one, then copy it to share with the user.</p>
             </div>
           </form>
           <DialogFooter>
