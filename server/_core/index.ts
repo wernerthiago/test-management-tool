@@ -150,5 +150,12 @@ async function startServer() {
 
 startServer().catch(error => {
   console.error(error);
+  if (error?.code === "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED") {
+    console.error(
+      "[Database] MySQL asked for password exchange with its RSA key, which is refused without TLS. Connect over TLS " +
+        '(?ssl={"rejectUnauthorized":true} in DATABASE_URL), or add ?allowPublicKeyRetrieval=true on a trusted network. ' +
+        "See docs/DEPLOYMENT_GUIDE.md (DATABASE_URL options)."
+    );
+  }
   process.exit(1);
 });

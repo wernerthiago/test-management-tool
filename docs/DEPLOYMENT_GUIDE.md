@@ -108,6 +108,7 @@ No other runtime variables are used. `VITE_APP_TITLE`/`VITE_APP_LOGO` are build 
 - TLS: `?ssl={"rejectUnauthorized":true}`. URL-encode the JSON in shells and YAML:
   `mysql://user:pass@host:3306/qualityloom?ssl=%7B%22rejectUnauthorized%22%3Atrue%7D`
 - Pool size: `connectionLimit=20`. Default is 10 connections per instance.
+- Without TLS: MySQL 8's default password plugin (`caching_sha2_password`) needs the server's RSA key for the first login after MySQL starts, and the app refuses to fetch it over a connection without TLS (someone on the network path could substitute their own key and recover the password). The app then exits with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. Use TLS (above), or, only on a network you trust (the same host, a private compose network), add `allowPublicKeyRetrieval=true`.
 
 Combine with `&`, e.g. `...?ssl=%7B%22rejectUnauthorized%22%3Atrue%7D&connectionLimit=20`.
 

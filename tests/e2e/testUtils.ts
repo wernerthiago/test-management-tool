@@ -42,7 +42,7 @@ async function resolveConnectionConfig(databaseUrl?: string) {
     }
   }
   if (!url) throw new Error('DATABASE_URL not set for testUtils');
-  const m = url.match(/mysql:\/\/(.*?):(.*?)@(.*?):(\d+)\/(.*)/);
+  const m = url.match(/mysql:\/\/(.*?):(.*?)@(.*?):(\d+)\/([^?]*)/);
   if (!m) throw new Error('Invalid DATABASE_URL format');
   const parsed = {
     user: m[1],
@@ -61,7 +61,7 @@ async function resolveConnectionConfig(databaseUrl?: string) {
 // Every helper connects through here
 async function connect() {
   const cfg = await resolveConnectionConfig();
-  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user ?? 'root', password: cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password', database: cfg.database, timezone: 'Z' });
+  const conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user ?? 'root', password: cfg.password ?? process.env.DB_ROOT_PASSWORD ?? 'root_password', database: cfg.database, timezone: 'Z', allowPublicKeyRetrieval: true });
   // In UTC like the app's sessions, so NOW(), CURRENT_TIMESTAMP and the Dates passed here mean the same as there
   await conn.query("SET time_zone = '+00:00'");
   return conn;
