@@ -42,7 +42,7 @@ Nothing else is required: no file storage (S3), no email service, no identity pr
 | Port | 3000 (keep it; the image `HEALTHCHECK` uses 3000) |
 | Required env | `DATABASE_URL`, `JWT_SECRET`; `TRUST_PROXY` behind a proxy; `INITIAL_ADMIN_PASSWORD` recommended ([Configuration](#configuration)) |
 | Startup | Migrates the database and creates the `admin` account itself, under a MySQL lock; the port opens only afterwards ([Startup and Migrations](#startup-and-migrations)) |
-| Replicas | Supported; login rate limiter is per instance ([Scaling](#scaling)) |
+| Replicas | Supported; the per-IP login rate limiter is per instance, the per-account lockout is shared ([Scaling](#scaling)) |
 | Probes | Liveness `GET /health`, readiness `GET /health/ready` ([Health Checks](#health-checks)) |
 | Shutdown | Graceful on SIGTERM, up to 10 s ([Shutdown](#shutdown)) |
 | Upgrades | Forward-only migrations, some destructive; rollback = restore the database backup ([Upgrades and Rollback](#upgrades-and-rollback)) |
@@ -55,7 +55,7 @@ Nothing else is required: no file storage (S3), no email service, no identity pr
 - Any signed-in user can publish a test run's report as a public link (`GET /share/runs/<token>`), readable without signing in by anyone who can reach the URL. Set `PUBLIC_SHARE_LINKS=false` if your data must never leave the login ([Configuration](#configuration)).
 - Sessions end after 12 hours without use and at most 30 days after sign-in (configurable). Sign out, "Sign out everywhere", a password change and an admin password reset end them on the server.
 - No per-project permissions; every signed-in user can access every project.
-- The login rate limiter is in memory per instance.
+- The per-IP login rate limiter is in memory per instance; the per-account lockout is in MySQL.
 
 **Networking:** CI pipelines that send Playwright or Maestro results must reach the URL. If QualityLoom is only reachable inside the company network, GitHub-hosted runners cannot reach it; use self-hosted runners inside the network, or expose that endpoint deliberately.
 
@@ -96,6 +96,8 @@ Runtime environment variables:
 | `TRUST_PROXY` | behind a proxy | Number of reverse-proxy hops in front of the app. `1` behind a single ingress, load balancer or nginx; `2` for e.g. CDN + ingress. Default `0`. |
 | `INITIAL_ADMIN_PASSWORD` | recommended | Password for the `admin` account created on first start; at least 8 characters (the app refuses to start if shorter). Default `admin`. |
 | `PUBLIC_SHARE_LINKS` | no | `false` (or `0`/`off`/`no`) turns public report links off: users cannot create them and existing links answer `404` until it is turned back on. Default: on. |
+| `LOGIN_MAX_FAILED_ATTEMPTS` | no | Wrong passwords within `LOGIN_LOCKOUT_MINUTES` that lock an account. Default `10`. Positive whole number. |
+| `LOGIN_LOCKOUT_MINUTES` | no | How long an account stays locked, and the window in which wrong passwords count. Default `15`. |
 | `SESSION_IDLE_TIMEOUT_HOURS` | no | Hours without use after which a session ends. Default `12`. Positive number (fractions allowed); the app refuses to start otherwise. |
 | `SESSION_MAX_AGE_DAYS` | no | Days after sign-in after which a session ends, even in use. Default `30`. Positive number. |
 | `PORT` | no | Default `3000`. The app exits if the port is busy. Keep 3000 in the container (the image `HEALTHCHECK` uses it). |
@@ -144,7 +146,7 @@ Multiple replicas are supported:
 
 - Sessions are stored in MySQL; any instance accepts any session, no sticky sessions needed.
 - Startup migrations and admin seeding are serialized by the MySQL lock.
-- **Rate limiter caveat:** the login rate limiter (10 failed attempts per client IP per 15 minutes) is in memory per instance. With N replicas the effective limit is up to N × 10, and it resets on restart.
+- **Rate limiter caveat:** the per-IP login rate limiter (10 failed attempts per client IP per 15 minutes) is in memory per instance. With N replicas the effective limit is up to N × 10, and it resets on restart. The per-account lockout is stored in MySQL and applies across all instances.
 - **Connections:** each instance opens up to `connectionLimit` connections (default 10). Plan MySQL `max_connections` ≥ replicas × `connectionLimit` + a few (for the startup lock connection and admin access). During a rolling update old and new pods overlap; count them too.
 
 Resource usage has not been measured. Start with requests of about 256Mi memory / 100m CPU and tune from observed usage.
@@ -312,7 +314,8 @@ QualityLoom has local accounts only (email or username + password at `/login`). 
 - **Roles:** `admin` (everything, including `/admin`) and `user` (everything except `/admin`). Every signed-in user can see and open every project.
 - **Sessions:** cookie `app_session_id`, an HS256 JWT signed with `JWT_SECRET` that carries a random session secret; the `sessions` table stores only its SHA-256 hash. httpOnly, `SameSite=Lax`, `Secure` over HTTPS. Sessions are stored in the database (`sessions` table): they end after 12 hours without use (`SESSION_IDLE_TIMEOUT_HOURS`) or 30 days after sign-in (`SESSION_MAX_AGE_DAYS`), on sign out, and for the user concerned on a password change (other sessions), an admin password reset or deletion (all sessions). "Sign out everywhere" (landing page and user menu) ends all of a user's sessions. Changing a role takes effect immediately, because the user is re-read on every request. Rotating `JWT_SECRET` still signs everyone out. Session cookies from releases before sessions were stored are refused, so every user signs in once after upgrading.
 - **Offboarding:** there is no SSO, so delete the user in `/admin`.
-- New passwords need at least 8 characters, with an uppercase letter, a lowercase letter, a number and a special character.
+- New passwords, including admins' temporary ones, need at least 12 characters and at most 72 bytes (bcrypt ignores the rest), and must not be the account's email or username. There are no uppercase/number/symbol rules (NIST SP 800-63B); a passphrase works well. Existing passwords keep working; the rules apply when a password is set.
+- **Lockout:** After 10 wrong passwords within 15 minutes (at sign-in or as the current password when changing it), an account is locked for 15 minutes, even for the right password (`LOGIN_MAX_FAILED_ATTEMPTS`, `LOGIN_LOCKOUT_MINUTES`). The lock is stored in MySQL, so it holds across replicas and restarts. A sign-in answers the same message whether the password is wrong, the account locked or unknown. Admins see locked accounts in `/admin` and can unlock them; a password reset unlocks too. Someone who knows a login can lock that account on purpose for 15 minutes at a time.
 
 ---
 
@@ -323,7 +326,7 @@ QualityLoom has local accounts only (email or username + password at `/login`). 
 - `POST /api/playwright/report` and `POST /api/maestro/report` accept only valid project API tokens (401 otherwise; 403 for another project's data); both endpoints check the token before reading the body. Tokens do not expire: store them in the CI secret store and revoke unused ones in Settings. The endpoints have no rate limit of their own; apply one at the proxy if needed. Uploads to one project take turns through a MySQL named lock (`GET_LOCK`, on a connection of their own outside the app's pool) so test case and run numbers stay unique; an upload that waits over a minute gets `503` and can be retried. Maestro's XML is parsed without DTD or external entity support, and reports containing a DOCTYPE are refused.
 - Public report links (`GET /share/runs/<token>`) are read-only and need no login. The token is 256 bits of randomness and is stored as is in `reportShares`, so anyone with read access to the database can open every shared report (they can read the run data directly anyway). The report shows project and run names, test case titles, statuses, error messages and comments; error messages from automation can contain internal host names or stack traces. Links last until a user disables or replaces them, their optional expiry passes, or the run or project is deleted. The page is served with a strict Content Security Policy (no scripts), `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, and is rate limited to 120 requests per minute per client IP and instance. `PUBLIC_SHARE_LINKS=false` turns the feature off.
 - No per-project permissions.
-- The login rate limiter is per instance (see [Scaling](#scaling)).
+- The per-IP login rate limiter is per instance (see [Scaling](#scaling)); the per-account lockout is not.
 - CSRF protection relies on the `SameSite=Lax` session cookie.
 - The app sends its own security headers, including a Content-Security-Policy (see [Reverse Proxy and TLS](#reverse-proxy-and-tls)).
 - Only JSON request bodies are read (no form posts), at most 1 MB outside the report endpoints, whose token is checked before their body is read. A login for an unknown account takes as long to refuse as a wrong password.

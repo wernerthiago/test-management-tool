@@ -7,7 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
 
-const PASSWORD_RULES = "At least 8 characters, with an uppercase letter, a lowercase letter, a number and a special character.";
+const PASSWORD_RULES =
+  "At least 12 characters (at most 72 letters), and not your email or username. A passphrase of a few unrelated words works well.";
 
 export default function ChangePassword() {
   const { user, loading } = useAuth({ redirectOnUnauthenticated: true });

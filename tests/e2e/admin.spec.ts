@@ -125,6 +125,42 @@ test.describe('Admin panel', () => {
     expect(await utils.whoAmI(page.request, memberSession)).toBeNull();
   });
 
+  test('should show a locked account and unlock it', async ({ page, utils }) => {
+    const member = await createUser(utils);
+    await utils.setLoginLockout(member.id, { lockedUntil: new Date(Date.now() + 10 * 60_000) });
+    const adminPanel = new AdminPanelPage(page);
+    await adminPanel.goto();
+    await expect(adminPanel.lockedBadge(member.email)).toBeVisible();
+
+    await adminPanel.unlockUser(member.email);
+
+    await expect(adminPanel.lockedBadge(member.email)).toBeHidden();
+    expect((await utils.getLoginLockout(member.id)).lockedUntil).toBeNull();
+  });
+
+  test('should unlock an account when resetting its password', async ({ page, utils }) => {
+    const member = await createUser(utils);
+    await utils.setLoginLockout(member.id, { lockedUntil: new Date(Date.now() + 10 * 60_000) });
+    const adminPanel = new AdminPanelPage(page);
+    await adminPanel.goto();
+
+    await adminPanel.resetPassword(member.email, 'Temp-Pass-456');
+
+    await expect(adminPanel.userRow(member.email)).toContainText('Must change password');
+    await expect(adminPanel.lockedBadge(member.email)).toBeHidden();
+  });
+
+  test('should refuse a temporary password shorter than 12 characters', async ({ page, utils }) => {
+    const adminPanel = new AdminPanelPage(page);
+    const email = `short-${nanoid(8)}@example.com`.toLowerCase();
+    await adminPanel.goto();
+
+    await adminPanel.addUser({ name: 'Short Password', email, role: 'User', temporaryPassword: 'Temp-Pass1' });
+
+    await expect(adminPanel.newUserSubmit).toBeVisible();
+    expect(await utils.getUserByLogin(email)).toBeNull();
+  });
+
   test('should delete a user', async ({ page, utils }) => {
     const member = await createUser(utils);
     const adminPanel = new AdminPanelPage(page);

@@ -19,16 +19,16 @@ This document provides a complete overview of the e2e test coverage for QualityL
 | Settings: folders and custom fields | 6 | ✅ Passing | Deleting a folder moves its test cases and subfolders to its parent or the root; deleting a custom field deletes its values | `settings.spec.ts` |
 | Test Cases | 29 (1 skipped) | ✅ Passing | ~94% | `testcases.spec.ts` |
 | Test Runs | 45 (5 skipped) | ✅ Passing | ~95% | `testruns.spec.ts` |
-| Authentication | 16 | ✅ Passing | Login, first-login password change, sign out, form-encoded and oversized login requests refused, sessions (stored at login, ended by sign out, sign out everywhere, password change, idle timeout, maximum age; old-format cookies refused) | `auth.spec.ts` |
-| Admin Panel | 10 | ✅ Passing | Users, roles, temporary passwords, a reset ends the user's sessions | `admin.spec.ts` |
+| Authentication | 20 | ✅ Passing | Login, first-login password change, password rules (12 characters, passphrases accepted), account lockout (at sign-in and on the change password page, lifted when it ends), sign out, form-encoded and oversized login requests refused, sessions (stored at login, ended by sign out, sign out everywhere, password change, idle timeout, maximum age; old-format cookies refused) | `auth.spec.ts` |
+| Admin Panel | 13 | ✅ Passing | Users, roles, temporary passwords (at least 12 characters), a reset ends the user's sessions and unlocks the account, locked accounts shown and unlocked | `admin.spec.ts` |
 | Playwright reporter | 14 | ✅ Passing | Token auth on `/api/playwright/report` (checked before a large body is read; uploads over 1 MB accepted), create/revoke in Settings, validation (status, start time without a zone), dry run, real browser tests (describe blocks, two projects) run by `playwright test` through the reporter and checked on the run page, with their start times and the run's end, reporter download | `reporter.spec.ts` |
 | Maestro results | 11 | ✅ Passing | `/api/maestro/report`: real flows run by `maestro test` and uploaded by the documented CI step, checked on the run page; a device report; status mapping and linking, execution times from the report's timestamps, token, content type, malformed XML, invalid `utcOffset` and DOCTYPE rejection, dry run, simultaneous uploads, Settings | `maestro.spec.ts` |
 | Run reports (HTML export, public links) | 15 | ✅ Passing | HTML export, public `/share/runs/:token` links: create, replace, disable, expiry, cleanup, escaping, headers, views recorded at most once a minute | `sharing.spec.ts` |
-| **Total** | **164** (158 run, 6 skipped) | ✅ | - | - |
+| **Total** | **171** (165 run, 6 skipped) | ✅ | - | - |
 
 Every E2E test also fails if the browser reports a Content-Security-Policy violation on any page it opened (automatic `noCspViolations` fixture in `fixtures.ts`).
 
-The HTML report renderer and the share-link helpers also have unit tests (`pnpm test`): `server/reports/runReport.test.ts` (escaping of every field, self-contained output, row order, totals, folder paths, file names, durations) and `server/reports/shareLinks.test.ts` (token shape, expiry, the `PUBLIC_SHARE_LINKS` switch); session rules and the CSP are unit tested in `server/utils/session.test.ts` (secrets, hashing, idle timeout, maximum age, environment settings) and `server/_core/securityHeaders.test.ts` (production and development policies, logo host).
+The HTML report renderer and the share-link helpers also have unit tests (`pnpm test`): `server/reports/runReport.test.ts` (escaping of every field, self-contained output, row order, totals, folder paths, file names, durations) and `server/reports/shareLinks.test.ts` (token shape, expiry, the `PUBLIC_SHARE_LINKS` switch); password rules and the account lockout in `server/utils/password.test.ts` and `server/utils/loginLockout.test.ts`; session rules and the CSP are unit tested in `server/utils/session.test.ts` (secrets, hashing, idle timeout, maximum age, environment settings) and `server/_core/securityHeaders.test.ts` (production and development policies, logo host).
 
 Result ingestion has unit tests too: `server/ingest/plan.test.ts` (timestamps with or without an offset, `utcOffset` parsing, impossible dates, the 5-minute limit, a run's end time; matching order: reference, TC-n in the test's own title, exact title with describe blocks, the test's own title alone unless other tests of the upload share it, creation; warnings; cleaning and truncation of titles, messages and durations), `server/ingest/playwright.test.ts` (the Playwright project noted in the comment when an upload covers several; `startTime`, missing or in the future) and `server/ingest/junit.test.ts` (the sample Maestro report, Maestro statuses, `<failure>`/`<error>`/`<skipped>` from other JUnit producers, properties, several devices or suites, execution times from `timestamp` (case, else suite, a start in the future), and rejected uploads: DOCTYPE, malformed XML, other XML, empty, too many cases).
 
@@ -49,7 +49,11 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 | should take a user with their own password straight to the projects page | Successful login shows the project selection page and the signed-in user's name |
 | should force the default admin to change the admin/admin password at first login | `admin`/`admin` is sent to `/change-password`; after a valid new password the projects page loads and `mustChangePassword` is cleared |
 | should keep a user with a temporary password on the change password page | Navigating to `/` with a pending temporary password redirects back to `/change-password` |
-| should reject a new password that does not meet the strength rules | Weak password shows the rule violation and is not saved |
+| should reject a new password that does not meet the strength rules | An 11-character password shows "Password must be at least 12 characters" and is not saved |
+| should accept a long passphrase without uppercase letters, digits or symbols | `correct horse battery staple` is accepted and clears `mustChangePassword` |
+| should lock an account at the 10th wrong password and refuse even the right one | Starting at 9 failures, one more wrong password locks the account for 15 minutes; the right password is then refused with the same message as a wrong one |
+| should let a user sign in again once the lock has ended | A lock that has ended no longer applies, and the sign-in clears the failure count |
+| should count wrong current passwords on the change password page toward the lockout | At 9 failures, a wrong current password locks the account; the right one is then refused with "Too many wrong passwords" |
 | should sign out and return to the login page | Sign out clears the session and shows `/login` |
 | should store a session at login that lasts at most 30 days | A UI login creates one `sessions` row expiring in 30 days, and the cookie expires with it |
 | should end the session on sign out, so a copy of its cookie stops working | After Sign out the old cookie value no longer authenticates (`auth.me` is null) and the row is gone |
@@ -77,6 +81,9 @@ Each test creates its own user directly in the database (`utils.createTestUser`)
 | should promote a simple user to admin | Role select changes the stored role to `admin` |
 | should reset a user password to a temporary one | Status changes from "Active" to "Must change password" |
 | should sign a user out everywhere when resetting their password | The user's existing session cookie stops working after the reset |
+| should show a locked account and unlock it | A locked user shows a "Locked" badge; Unlock removes it and clears `lockedUntil` |
+| should unlock an account when resetting its password | A reset lifts the lock |
+| should refuse a temporary password shorter than 12 characters | An 11-character temporary password does not create the user |
 | should delete a user | Row disappears after confirmation and the user is removed from the database |
 | should not let admins delete or demote themselves | Delete button and role select are disabled on the admin's own row |
 

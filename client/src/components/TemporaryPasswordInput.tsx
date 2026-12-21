@@ -39,7 +39,7 @@ export function TemporaryPasswordInput({ id, value, onChange, testIdPrefix }: Pr
         type="text"
         autoComplete="off"
         spellCheck={false}
-        minLength={8}
+        minLength={12}
         className="font-mono"
         value={value}
         onChange={(e) => onChange(e.target.value)}

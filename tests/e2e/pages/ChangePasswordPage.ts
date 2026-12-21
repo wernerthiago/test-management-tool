@@ -8,6 +8,8 @@ export class ChangePasswordPage {
   readonly newPasswordInput: Locator;
   readonly confirmPasswordInput: Locator;
   readonly submitButton: Locator;
+  readonly wrongCurrentPasswordMessage: Locator;
+  readonly lockedMessage: Locator;
 
   constructor(page: Page) {
     this.page = page;
@@ -16,6 +18,8 @@ export class ChangePasswordPage {
     this.newPasswordInput = page.getByTestId('new-password');
     this.confirmPasswordInput = page.getByTestId('confirm-password');
     this.submitButton = page.getByTestId('change-password-submit');
+    this.wrongCurrentPasswordMessage = page.getByText('Current password is incorrect');
+    this.lockedMessage = page.getByText('Too many wrong passwords. Try again in 15 minutes.');
   }
 
   async goto() {

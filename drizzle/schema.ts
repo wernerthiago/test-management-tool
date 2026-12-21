@@ -13,6 +13,11 @@ export const users = mysqlTable("users", {
   emailVerified: boolean("emailVerified").default(false),
   createdAt: timestamp("createdAt").defaultNow(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow(),
+  // Failed password attempts (sign-in or change password) since failedLoginWindowStart; reaching the limit sets
+  // lockedUntil and starts over. Rules in server/utils/loginLockout.ts
+  failedLoginCount: int("failedLoginCount").default(0).notNull(),
+  failedLoginWindowStart: timestamp("failedLoginWindowStart"),
+  lockedUntil: timestamp("lockedUntil"),
 });
 
 export type User = typeof users.$inferSelect;
